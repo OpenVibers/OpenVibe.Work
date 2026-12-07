@@ -34,14 +34,14 @@ const num = (v) => (v == null ? 0 : Number(v));
 const TTL_MS = 10 * 60 * 1000;
 const lists = new WeakMap();   // store → { at, value }
 
-/** Every company with an open listing, most openings first: [{ slug, company, count, remote }]. Cached ten minutes. */
+/** Every company with an open listing, most openings first: [{ slug, company, count, remote, latest }] (latest: when its newest was first seen). Cached ten minutes. */
 async function list(s, { now = Date.now() } = {}) {
     const hit = lists.get(s);
     if (hit && now - hit.at < TTL_MS) return hit.value;
     const rows = await s.db.many(
-        `SELECT ${SLUG_SQL} AS slug, mode() WITHIN GROUP (ORDER BY company) AS company, count(*) AS n, count(*) FILTER (WHERE remote) AS remote
+        `SELECT ${SLUG_SQL} AS slug, mode() WITHIN GROUP (ORDER BY company) AS company, count(*) AS n, count(*) FILTER (WHERE remote) AS remote, max(first_seen_at) AS latest
            FROM work_listings WHERE expired = false GROUP BY 1 HAVING ${SLUG_SQL} <> '' ORDER BY n DESC, slug ASC`, [FROM, TO]);
-    const value = rows.map((r) => ({ slug: r.slug, company: r.company, count: num(r.n), remote: num(r.remote) }));
+    const value = rows.map((r) => ({ slug: r.slug, company: r.company, count: num(r.n), remote: num(r.remote), latest: r.latest }));
     lists.set(s, { at: now, value });
     return value;
 }
