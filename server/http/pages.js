@@ -348,6 +348,7 @@ ${nextUrl ? html`<a class="sc-btn sc-primary" href="${nextUrl}">Older listings</
         // listing is gone and when we last saw it, rather than pretending the row never existed.
         if (row.expired) {
             const lastSeen = row.last_seen_at ? listing.dateWords(row.last_seen_at) : '';
+            const near = await store.similarListings(s, row, 6);
             return page(req, res, {
                 title: 'No longer on the board',
                 description: `This listing is no longer on ${src.name}. We last saw it on ${lastSeen || 'a date we did not record'}.`,
@@ -356,8 +357,10 @@ ${nextUrl ? html`<a class="sc-btn sc-primary" href="${nextUrl}">Older listings</
                 body: html`<h1>No longer on the board</h1>
 <p class="job-gone"><span class="badge bad">Gone</span> This listing is no longer on the board.${lastSeen ? html` Last seen on ${src.name} on ${lastSeen}.` : ' We did not record the day we last saw it.'}</p>
 <p>${listing.fullTitle(l)} is not in our listings any more, so it is not in the search either. The board's own listing is still <a href="${l.url}" rel="nofollow noopener external" target="_blank">here</a>, but the board may have taken it down.</p>
+${near.length ? html`<section class="job-near" aria-labelledby="h-near"><h2 id="h-near">Similar jobs, still open</h2>
+${listing.listingList(near, { sourceOf })}</section>` : ''}
 <p><a class="sc-btn" href="/jobs">Search the listings</a></p>`,
-            }, 404);
+            }, 410);
         }
         const tracked = signedIn(req) ? await applications.applicationByListing(s, subjectOf(req), row.id) : null;
         page(req, res, {

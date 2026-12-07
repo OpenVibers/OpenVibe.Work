@@ -215,6 +215,29 @@ const getListing = (s, id, { includeExpired = false } = {}) => (LISTING_ID.test(
     ? s.db.maybe(`SELECT * FROM work_listings WHERE id = $1${includeExpired ? '' : ' AND expired = false'}`, [id])
     : Promise.resolve(null));
 
+// Words of a job title that say how senior or how it is worked, not what the job is.
+const TITLE_NOISE = new Set(['senior', 'junior', 'lead', 'staff', 'principal', 'remote', 'hybrid', 'onsite', 'intern', 'internship', 'with', 'and', 'for', 'the', 'from',
+    'full', 'part', 'time', 'contract', 'freelance', 'mid', 'level', 'head', 'chief', 'global', 'regional', 'm/f/d', 'w/m/d', 'm/w/d']);
+const titleWords = (title) => [...new Set(lower(title).split(/[^\p{L}\p{N}+#./-]+/u).filter((w) => w.length > 2 && !TITLE_NOISE.has(w) && !/^\d+$/.test(w)))].slice(0, 4);
+
+/**
+ * Open listings close to one that ended: the same company, or the same words in the title; the closest first, then the newest.
+ * A link to an ended job is followed from search engines and old posts for weeks, and that page led nowhere (2026-12-06).
+ */
+async function similarListings(s, row, limit = 6) {
+    const words = titleWords(row.title).map(like);
+    const company = lower(row.company);
+    if (!words.length && !company) return [];
+    return s.db.many(
+        `SELECT * FROM (
+            SELECT w.*, (CASE WHEN $2 <> '' AND lower(w.company) = $2 THEN 2 ELSE 0 END)
+                   + (SELECT count(*) FROM unnest($3::text[]) AS t(p) WHERE lower(w.title) LIKE t.p) AS closeness
+              FROM work_listings w
+             WHERE w.expired = false AND w.id <> $1 AND (($2 <> '' AND lower(w.company) = $2) OR lower(w.title) LIKE ANY ($3::text[]))
+         ) near ORDER BY closeness DESC, sort_at DESC, id DESC LIMIT $4`,
+        [row.id, company, words, Math.min(12, Math.max(1, Number(limit) || 6))]);
+}
+
 /**
  * Our own disclosure rate, measured from the rows we fetched: of the last `sample` listings, how many carried a
  * salary. The sample size is configuration (WORK_DISCLOSURE_SAMPLE); both counts are the database's own.
@@ -436,7 +459,7 @@ function decodeCursor(v) {
 }
 
 module.exports = {
-    search, facets, getListing, disclosureRate, countsBySource, listRecent, listSalaried, homeSummary, recentIds, upsertListing, upsertListings, expireListing, liveCount,
+    search, facets, similarListings, getListing, disclosureRate, countsBySource, listRecent, listSalaried, homeSummary, recentIds, upsertListing, upsertListings, expireListing, liveCount,
     beginFetch, finishFetch, sourceFetches, expire, listSaved, createSaved, getSaved, deleteSaved, newCount, touchSaved, toWire, toSavedWire, filtersOf,
     idOf, encodeCursor, decodeCursor, PAGE_SIZE, MAX_PAGE, MAX_SAVED, LISTING_ID, COUNTS_MS, kept,
 };
