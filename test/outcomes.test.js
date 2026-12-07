@@ -165,6 +165,15 @@ const cardOf = (html, id) => {
             assert.ok(page.text.includes(job.url), 'the board\'s own listing is still linked');
         });
 
+        await check('a search that matches nothing is not offered to search engines; endless filter combinations are not crawled', async () => {
+            const none = (await t.get('/jobs?q=zzqqxxnothing')).text;
+            const some = (await t.get('/jobs')).text;
+            assert.match(none, /<meta name="robots" content="noindex/);
+            assert.ok(!/<meta name="robots" content="noindex/.test(some), 'the list itself is indexed');
+            const robots = (await t.get('/robots.txt')).text;
+            assert.ok(/^Disallow: \/jobs\?\*&$/m.test(robots) && !/^Disallow: \/jobs$/m.test(robots), 'two filters or more are kept from crawlers, the list is not');
+        });
+
         await check('outcome 7: a saved search says what it looks for and when it last ran, and its alerts come from Watch', async () => {
             const saved = await t.get('/saved', { as: kim, form: { q: 'engineer', remote: 'true' }, headers: SAME });
             assert.strictEqual(saved.status, 303);

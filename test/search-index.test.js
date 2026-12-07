@@ -76,10 +76,10 @@ const DAY = 86_400_000;
             assert.match(last.payload.summary, /€70,000 a year/);
         });
 
-        await check('a listing that expires (its page answers 404) becomes a tombstone, once', async () => {
+        await check('a listing that expires (its page answers 410) becomes a tombstone, once', async () => {
             const one = await s.db.one("SELECT * FROM work_listings WHERE source = 'remotive' ORDER BY id DESC LIMIT 1");
             await s.db.exec('UPDATE work_listings SET expired = true WHERE id = $1', [one.id]);
-            assert.strictEqual((await t.get(`/jobs/${one.id}`)).status, 404);
+            assert.strictEqual((await t.get(`/jobs/${one.id}`)).status, 410);
             const res = await search.sweep();
             assert.strictEqual(res.job.sent, 1);
             const last = valid((await outbox()).pop());

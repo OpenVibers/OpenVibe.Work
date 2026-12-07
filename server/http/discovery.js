@@ -20,7 +20,11 @@ const sources = require('../jobs/sources');
 
 const SITE_NAME = 'OpenVibe.Work';
 const DESCRIPTION = 'OpenVibe.Work — Find work on open job boards. Every listing names its source; searchable and free to read, no account needed.';
-const DISALLOW = ['/auth/', '/api/', '/saved'];
+const DISALLOW = ['/auth/', '/api/', '/saved',
+    // Two filters or more, and later pages of a search: endless combinations of the same listings, each naming /jobs as its canonical.
+    // Crawlers spent most of 105,000 visits there in nine days. One filter, every listing, company and source stay open.
+    '/jobs?*&', '/jobs?cursor=',
+];
 const SITEMAP_JOBS = 1000;
 
 const PAGE_TEXT = {

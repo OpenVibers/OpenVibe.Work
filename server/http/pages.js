@@ -313,7 +313,8 @@ ${entries.join('\n')}
         const nextUrl = p.next ? withFilters(filters, { cursor: store.encodeCursor(p.next) }, '/jobs') : null;
         const described = describe(filters);
         page(req, res, {
-            index: true, cache: signedIn(req) ? null : PUBLIC_CACHE,
+            // A search that matches nothing is not a page to index: Search Console called 381 of them soft 404s (2026-12-06).
+            index: p.rows.length > 0, cache: signedIn(req) ? null : PUBLIC_CACHE,
             feed: { title: described ? `Jobs ${described}` : 'New jobs', href: feedPath(filters) },
             title: described ? `Jobs: ${described}` : 'Jobs',
             description: `Job listings from open boards${described ? ` matching ${described}` : ''}, newest first, each with the source it came from and a link to the original listing.`,

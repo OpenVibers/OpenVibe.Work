@@ -122,7 +122,7 @@ const DAY = 86_400_000;
             assert.strictEqual((await t.get('/api/v1/jobs?q=Support')).json().count, 0);
             const row = await s.db.maybe('SELECT * FROM work_listings WHERE source_id = $1 AND expired', [String(gone.id)]);
             assert.ok(row, 'the expired listing was deleted rather than kept');
-            assert.strictEqual((await t.get(`/jobs/${row.id}`)).status, 404);
+            assert.strictEqual((await t.get(`/jobs/${row.id}`)).status, 410);
             // And it comes back if the board shows it again.
             t.boards.fixtures.remotive.push(gone);
             await ingest.runAll();
