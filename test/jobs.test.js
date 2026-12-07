@@ -228,7 +228,7 @@ const first = async (t, path) => (await t.get(path)).json();
             assert.ok(!llms.includes('/saved'), 'llms.txt names a private page');
             const robots = (await t.get('/robots.txt')).text;
             assert.ok(robots.includes('Disallow: /saved'));
-            assert.ok(!robots.includes('Disallow: /jobs'));
+            assert.ok(!/^Disallow: \/jobs(?:\/|\$|\*|\?\*?)?$/m.test(robots), 'the list, every listing and one filter stay open; only /jobs?*& and later pages are kept out');
         });
 
         await check('the home page is the search box, the latest listings and the sources with their counts', async () => {
