@@ -51,6 +51,7 @@ function setRelease(id) { if (id) RELEASE = String(id); }
 
 /**
  * o: title, description, body (html), viewer, config, path, index (default false), scripts [rel],
+ *    canonical (a path; default this page's own without its query),
  *    crumbs [{ label, href }], jsonLd [nodes] (serialised by openvibe-shared/seo), styles [openvibe-shared stylesheet names], localStyles [this service's own extra stylesheets under public/, e.g. css/applications.css]
  */
 function renderPage(o) {
@@ -58,7 +59,8 @@ function renderPage(o) {
     const signedIn = viewer.kind === 'user';
     const pathNow = o.path || '/';
     const loginNext = encodeURIComponent(pathNow);
-    const canonical = `${o.config.baseUrl}${pathNow.split('?')[0]}`;
+    // A page may name another address as its own (o.canonical): page 2 of a list, or the static page a filtered search is the same as.
+    const canonical = `${o.config.baseUrl}${o.canonical || pathNow.split('?')[0]}`;
     // A public page names its Markdown twin (openvibe-shared/agent-layer); a signed-in page and a 404 do not.
     const hasTwin = TWIN_PATH_RE.test(pathNow.split('?')[0]) && o.status !== 404;
     const navLinks = NAV.filter((l) => !l.signedIn || signedIn);

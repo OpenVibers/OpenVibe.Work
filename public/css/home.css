@@ -14,8 +14,11 @@
 .home-cards span { font-size: .85rem; color: var(--text-secondary, #96a7c2); }
 
 .home-chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.home-chips a { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); background: var(--bg-secondary, #0f1729); color: var(--text-primary, #e6edf7); text-decoration: none; font-size: .92rem; }
+.home-chips a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); background: var(--bg-secondary, #0f1729); color: var(--text-primary, #e6edf7); text-decoration: none; font-size: .92rem; }
 .home-chips a:hover, .home-chips a:focus-visible { border-color: var(--accent, #3b82f6); }
+/* One line that a finger pushes sideways on a phone; it wraps where there is room. */
+.home-chips.is-row { margin: 4px 0 14px; }
+@media (max-width: 640px) { .home-chips.is-row { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; } .home-chips.is-row a { white-space: nowrap; } }
 .home-chips span { font-size: .78rem; color: var(--text-muted, #7386a3); font-variant-numeric: tabular-nums; }
 
 .home-faq { display: grid; gap: 8px; max-width: 820px; }

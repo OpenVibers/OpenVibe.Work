@@ -16,6 +16,7 @@ const cache = require('openvibe-shared/cache-policy');
 const { asyncRouter } = require('./router');
 const store = require('../jobs/store');
 const companies = require('../jobs/companies');
+const landing = require('../jobs/landing');
 const sources = require('../jobs/sources');
 
 const SITE_NAME = 'OpenVibe.Work';
@@ -30,6 +31,7 @@ const SITEMAP_JOBS = 1000;
 const PAGE_TEXT = {
     '/': ['OpenVibe.Work home', 'OpenVibe.Work gathers job listings from public job boards, names the source of every one and links back to the original listing. Search is free and needs no account.'],
     '/jobs': ['Jobs', 'Search job listings gathered from Arbeitnow, We Work Remotely, Hacker News "Who is hiring", Remotive and RemoteOK, newest first, filterable by words, workplace, job type and location.'],
+    '/jobs/browse': ['Browse jobs', 'Every city, field and type of work with open listings, each a page of its own that stays at one address: /jobs/in/berlin, /jobs/remote, /jobs/field/design, /jobs/type/internship, and two together such as /jobs/in/berlin/design.'],
     '/companies': ['Companies hiring', 'Every company with open listings on the boards OpenVibe.Work reads, most openings first, each with a page of its jobs, where they are and which boards list them.'],
     '/sources': ['Sources', 'The public job boards OpenVibe.Work gathers from, the terms each is used under as applied here, and when each was last read.'],
     '/docs': ['API', 'The OpenVibe.Work API: search the listings, read one with its provenance, list the sources and their terms, keep saved searches.'],
@@ -56,6 +58,7 @@ function homeJsonLd(config) {
 const publicPages = () => [
     { path: '/', changefreq: 'daily', priority: 1.0 },
     { path: '/jobs', changefreq: 'hourly', priority: 0.9 },
+    { path: '/jobs/browse', changefreq: 'daily', priority: 0.9 },
     { path: '/companies', changefreq: 'daily', priority: 0.8 },
     { path: '/sources', changefreq: 'weekly', priority: 0.6 },
     { path: '/docs', changefreq: 'monthly', priority: 0.5 },
@@ -88,6 +91,7 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'Start here', links: [
                     { title: 'OpenVibe.Work', url: abs('/'), note: 'Find work on open job boards.' },
                     { title: 'Search the listings', url: abs('/jobs'), note: 'Filter by words, workplace, job type and location.' },
+                    { title: 'Browse by city, field and type', url: abs('/jobs/browse'), note: 'One address per search: /jobs/in/berlin, /jobs/remote, /jobs/field/design, /jobs/in/berlin/internship.' },
                     { title: 'Where the listings come from', url: abs('/sources'), note: `${sources.SOURCES.map((x) => x.name).join(', ')}, with the terms each is used under.` },
                 ] },
                 { title: 'For machines', links: [
@@ -120,11 +124,14 @@ function createDiscoveryRoutes(ctx) {
     r.get('/sitemap.xml', async (_req, res) => {
         const lastmod = siteUpdated();
         const urls = publicPages().map((e) => ({ loc: abs(e.path), ...(lastmod ? { lastmod } : {}), changefreq: e.changefreq, priority: e.priority }));
-        // The newest listings, so a crawler reaches each board's own page through ours. No lastmod: these entries turn
-        // over with every ingest, and the site's own freshness is the pages above.
+        // A date says when a page last gained a listing (first_seen_at), so a crawler comes back to the ones that changed.
+        const seen = (v) => { const day = dayOf(v instanceof Date ? v.toISOString() : v); return day ? { lastmod: day } : {}; };
+        // The searches people make, each its own page: cities, fields, types, remote, and two together.
+        for (const p of landing.all(await landing.index(s))) urls.push({ loc: abs(p.path), ...seen(p.latest), changefreq: 'daily', priority: 0.7 });
         // Companies with three or more openings (a thinner page is noindex).
-        for (const c of (await companies.list(s)).filter((x) => x.count >= 3).slice(0, 2000)) urls.push({ loc: abs(`/companies/${c.slug}`), changefreq: 'daily', priority: 0.5 });
-        for (const row of await store.recentIds(s, SITEMAP_JOBS)) urls.push({ loc: abs(`/jobs/${row.id}`), changefreq: 'daily', priority: 0.4 });
+        for (const c of (await companies.list(s)).filter((x) => x.count >= 3).slice(0, 2000)) urls.push({ loc: abs(`/companies/${c.slug}`), ...seen(c.latest), changefreq: 'daily', priority: 0.5 });
+        // The newest listings, so a crawler reaches each board's own page through ours.
+        for (const row of await store.recentIds(s, SITEMAP_JOBS)) urls.push({ loc: abs(`/jobs/${row.id}`), ...seen(row.first_seen_at), changefreq: 'weekly', priority: 0.4 });
         res.type('application/xml').set('Cache-Control', TEXT).send(seo.sitemapXml(urls));
     });
 

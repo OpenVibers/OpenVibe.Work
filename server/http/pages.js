@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Public pages: the home page, the search (/jobs), one listing (/jobs/:id), companies (/companies, /companies/:slug),
+ * Public pages: the home page, the search (/jobs), the searches with their own address (/jobs/in/berlin …: landing-pages.js),
+ * one listing (/jobs/:id), companies (/companies, /companies/:slug),
  * the saved searches (/saved), the sources
  * (/sources) and the update log (/updates). Crawl artifacts (robots.txt, sitemap.xml, llms.txt, llms-full.txt,
  * JSON-LD) are http/discovery.js.
@@ -28,6 +29,8 @@ const listing = require('../render/listing');
 const store = require('../jobs/store');
 const jobTypes = require('../jobs/job-types');
 const companies = require('../jobs/companies');
+const landing = require('../jobs/landing');
+const { mountLanding } = require('./landing-pages');
 const sources = require('../jobs/sources');
 const applications = require('../applications');
 const seo = require('openvibe-shared/seo');
@@ -156,7 +159,13 @@ ${cls === 'is-front' ? html`<span class="wk-scene-go">Read it, with the link to 
     }
 
     r.get('/', async (req, res) => {
-        const [latest, counts, sum, salaried] = await Promise.all([store.listRecent(s, 6, { remote: true }), store.countsBySource(s), store.homeSummary(s), store.listSalaried(s, 4)]);
+        const [latest, counts, sum, salaried, ix] = await Promise.all([store.listRecent(s, 6, { remote: true }), store.countsBySource(s), store.homeSummary(s), store.listSalaried(s, 4), landing.index(s)]);
+        // Fields and cities open their own page (/jobs/field/design, /jobs/in/berlin); a small board falls back to its tags and places.
+        const fieldCards = landing.fieldsOf(ix).length >= 3 ? landing.fieldsOf(ix).slice(0, 12).map((f) => ({ label: f.label, count: f.count, href: `/jobs/field/${f.slug}` }))
+            : sum.tags.map((t) => ({ label: sentence(t.tag), count: t.count, href: `/jobs?${new URLSearchParams({ q: t.tag })}` }));
+        const cityChips = landing.placesOf(ix).length >= 3 ? landing.placesOf(ix, 16).map((p) => ({ label: p.name, count: p.count, href: `/jobs/in/${p.slug}` }))
+            : sum.places.map((p) => ({ label: p.place, count: p.count, href: `/jobs?${new URLSearchParams({ location: p.place })}` }));
+        const remoteHref = ix.remote.count ? '/jobs/remote' : '/jobs?remote=true';
         const fetches = await store.sourceFetches(s);
         const total = sum.total;
         const base = String(config.baseUrl).replace(/\/+$/, '');
@@ -172,7 +181,7 @@ ${cls === 'is-front' ? html`<span class="wk-scene-go">Read it, with the link to 
             // Two lines on a phone: what it is and that it is free. What signing in adds is said where it happens.
             lede: 'Listings from public job boards, each with its own link. No paywall, and no account needed to look.',
             // Two, so they sit side by side on a phone; where the listings come from is a section below.
-            actions: [{ label: 'Search the listings', href: '#search', primary: true }, { label: 'Remote jobs', href: '/jobs?remote=true' }],
+            actions: [{ label: 'Search the listings', href: '#search', primary: true }, { label: 'Remote jobs', href: remoteHref }],
             note: 'Open source (AGPL-3.0). Listings are shown with the source named and a link to the original — read the full listing there.',
         });
         const stats = [
@@ -180,7 +189,7 @@ ${cls === 'is-front' ? html`<span class="wk-scene-go">Read it, with the link to 
             { value: sum.day, label: 'new in the last day', href: '/jobs' },
             { value: sum.week, label: 'new this week', href: '/jobs' },
             { value: sum.companies, label: 'companies hiring', href: '#h-hiring' },
-            { value: sum.remote, label: 'remote listings', href: '/jobs?remote=true' },
+            { value: sum.remote, label: 'remote listings', href: remoteHref },
             { value: sources.SOURCES.length, label: 'job boards read', href: '/sources' },
         ].filter((x) => x.value);
         // The sections below the search, as the panes of one block: on a phone a row of chips picks one at a time, so
@@ -188,15 +197,16 @@ ${cls === 'is-front' ? html`<span class="wk-scene-go">Read it, with the link to 
         // every section stays in the page for the crawlers; a wider screen shows them all and no chips. The order is
         // the one the page had, and the newest listings are the one a phone shows first.
         const panes = [];
-        if (sum.tags.length) panes.push({ id: 'fields', label: 'Fields', html: String(html`<section class="sc-sec" aria-labelledby="h-fields"><h2 id="h-fields">Browse by field</h2>
-<p class="sc-lede">The labels the boards put on most listings right now. Each opens a search for it.</p>
-<ul class="home-cards short">${sum.tags.map((t) => html`<li><a href="/jobs?${new URLSearchParams({ q: t.tag })}"><b>${sentence(t.tag)}</b><span>${n(t.count)} listing${t.count === 1 ? '' : 's'}</span></a></li>`)}</ul></section>`) });
-        if (sum.places.length) panes.push({ id: 'cities', label: 'Cities', html: String(html`<section class="sc-sec" aria-labelledby="h-places"><h2 id="h-places">Jobs by city</h2>
-<p class="sc-lede">The places most listings name. Remote jobs are <a href="/jobs?remote=true">their own search</a>.</p>
-<ul class="home-chips">${sum.places.map((p) => html`<li><a href="/jobs?${new URLSearchParams({ location: p.place })}">${p.place} <span>${n(p.count)}</span></a></li>`)}</ul></section>`) });
+        if (fieldCards.length) panes.push({ id: 'fields', label: 'Fields', html: String(html`<section class="sc-sec" aria-labelledby="h-fields"><h2 id="h-fields">Browse by field</h2>
+<p class="sc-lede">What the open listings are for, most first. <a href="/jobs/browse">Every field, type and city</a>.</p>
+<ul class="home-cards short">${fieldCards.map((t) => html`<li><a href="${t.href}"><b>${t.label}</b><span>${n(t.count)} listing${t.count === 1 ? '' : 's'}</span></a></li>`)}</ul></section>`) });
+        if (cityChips.length) panes.push({ id: 'cities', label: 'Cities', html: String(html`<section class="sc-sec" aria-labelledby="h-places"><h2 id="h-places">Jobs by city</h2>
+<p class="sc-lede">The places most listings name. Remote jobs are <a href="${remoteHref}">their own page</a>.</p>
+<ul class="home-chips">${cityChips.map((p) => html`<li><a href="${p.href}">${p.label} <span>${n(p.count)}</span></a></li>`)}</ul>
+<p><a href="/jobs/browse">Every city</a></p></section>`) });
         panes.push({ id: 'latest', label: 'Latest', html: String(html`<section class="sc-sec home-row" aria-labelledby="h-latest"><h2 id="h-latest">Latest remote jobs</h2>
 ${listing.listingList(latest, { sourceOf, empty: 'No listings yet — the ingest has not run.' })}
-<p><a class="sc-btn" href="/jobs?remote=true">All remote listings</a></p></section>`) });
+<p><a class="sc-btn" href="${remoteHref}">All remote listings</a></p></section>`) });
         if (salaried.length) panes.push({ id: 'pay', label: 'Pay', html: String(html`<section class="sc-sec home-row" aria-labelledby="h-pay"><h2 id="h-pay">Newest jobs that state the pay</h2>
 <p class="sc-lede">${n(sum.salaried)} listing${sum.salaried === 1 ? '' : 's'} say what the job pays, in the board's own words.</p>
 ${listing.listingList(salaried, { sourceOf, empty: '' })}</section>`) });
@@ -210,7 +220,7 @@ ${listing.listingList(salaried, { sourceOf, empty: '' })}</section>`) });
             description: `Search ${total ? `${n(total)} ` : ''}jobs from open job boards, each with its source and date, plus saved searches, alerts through OpenVibe.Watch and an application tracker.`,
             jsonLd: [
                 ...homeJsonLd(config),
-                latest.length ? seo.jsonLd.itemList('Latest remote jobs on OpenVibe.Work', latest.map((row) => ({ name: row.title, url: `${base}/jobs/${row.id}` })), { url: `${base}/jobs?remote=true` }) : null,
+                latest.length ? seo.jsonLd.itemList('Latest remote jobs on OpenVibe.Work', latest.map((row) => ({ name: row.title, url: `${base}/jobs/${row.id}` })), { url: `${base}${remoteHref}` }) : null,
                 FAQ.length ? seo.jsonLd.faq(FAQ.map((f) => ({ q: f.question, a: f.answer }))) : null,
             ],
             styles: [showcase.STYLESHEET], localStyles: ['css/home.css'],
@@ -311,10 +321,13 @@ ${entries.join('\n')}
             store.disclosureRate(s, { sample: config.disclosure.sample }),
         ]);
         const nextUrl = p.next ? withFilters(filters, { cursor: store.encodeCursor(p.next) }, '/jobs') : null;
+        // /jobs?location=Berlin is the same list as /jobs/in/berlin: that is the one to index.
+        const own = landing.forFilters(await landing.index(s), filters);
         const described = describe(filters);
         page(req, res, {
             // A search that matches nothing is not a page to index: Search Console called 381 of them soft 404s (2026-12-06).
             index: p.rows.length > 0, cache: signedIn(req) ? null : PUBLIC_CACHE,
+            ...(own ? { canonical: own.path } : {}),
             feed: { title: described ? `Jobs ${described}` : 'New jobs', href: feedPath(filters) },
             title: described ? `Jobs: ${described}` : 'Jobs',
             description: `Job listings from open boards${described ? ` matching ${described}` : ''}, newest first, each with the source it came from and a link to the original listing.`,
@@ -322,6 +335,7 @@ ${entries.join('\n')}
             styles: [showcase.STYLESHEET],
             body: html`<h1>Jobs</h1>
 ${filterForm(filters, { facets: p.facets, disclosure })}
+${described ? '' : html`<p class="small"><a href="/jobs/browse">Browse by city, field and type</a></p>`}
 <p class="job-alert"><a class="sc-btn" href="${alertHref(filters)}">Get alerts for this search</a> <span class="muted small">OpenVibe.Watch follows <a href="${feedPath(filters)}">its feed</a> and tells you when a new listing appears.</span></p>
 ${listing.listingList(p.rows, { sourceOf, empty: 'No listings match this search. Try fewer words, or clear a filter and search again.' })}
 <nav class="job-pager" aria-label="Pages">
@@ -331,6 +345,9 @@ ${nextUrl ? html`<a class="sc-btn sc-primary" href="${nextUrl}">Older listings</
 <p class="muted small">Each listing is a short excerpt that links to its board. You apply there; we host no descriptions, CVs or apply buttons.</p>`,
         });
     });
+
+    // ── /jobs/in/berlin, /jobs/remote, /jobs/field/design … (before /jobs/:id) ──
+    mountLanding(r, { s, config, page, signedIn, PUBLIC_CACHE, filterForm, alertHref, sourceOf });
 
     // ── One listing ──────────────────────────────────────────
     r.get('/jobs/:id', async (req, res) => {
@@ -364,12 +381,13 @@ ${listing.listingList(near, { sourceOf })}</section>` : ''}
             }, 410);
         }
         const tracked = signedIn(req) ? await applications.applicationByListing(s, subjectOf(req), row.id) : null;
+        const groups = landing.ofListing(await landing.index(s), row);
         page(req, res, {
             index: true, cache: PUBLIC_CACHE,
             title: listing.fullTitle(l),
             description: listing.plainExcerpt(row).slice(0, 300) || `${listing.fullTitle(l)}, from ${src.name}.`,
             crumbs: [{ label: 'Jobs', href: '/jobs' }, { label: l.title }],
-            styles: [showcase.STYLESHEET, 'kit.css'],
+            styles: [showcase.STYLESHEET, 'kit.css'], localStyles: ['css/home.css'],
             jsonLd: [listing.jobPosting(row, { siteUrl: config.baseUrl })],
             body: html`<article class="job">
 <h1>${l.title}</h1>
@@ -398,6 +416,7 @@ ${l.posted_at ? html`<dt>Posted</dt><dd>${time(l.posted_at)}</dd>` : ''}
 <dt>Board's id</dt><dd><code>${row.source_id}</code></dd>
 </dl>`),
             }))}
+${groups.length ? html`<nav class="job-more" aria-label="More like this"><h2>More like this</h2><ul class="home-chips">${groups.map((g) => html`<li><a href="${g.href}">${g.label}</a></li>`)}</ul></nav>` : ''}
 <p class="muted small">Found a problem with this listing, or want it gone? It is the board's listing, not ours — the source above is where it lives. In code: <code>GET /api/v1/jobs/${row.id}</code>.</p>
 </article>`,
         });
@@ -439,11 +458,11 @@ ${l.posted_at ? html`<dt>Posted</dt><dd>${time(l.posted_at)}</dd>` : ''}
             index: !q, cache: signedIn(req) ? null : PUBLIC_CACHE,
             title: q ? `Companies matching “${q}”` : 'Companies hiring',
             description: `${n(all.length)} companies with open listings on OpenVibe.Work, most openings first, each with its jobs, where they are and which boards list them.`,
-            crumbs: [{ label: 'Companies' }], styles: [showcase.STYLESHEET],
+            crumbs: [{ label: 'Companies' }], styles: [showcase.STYLESHEET], localStyles: ['css/home.css'],
             jsonLd: q ? [] : [seo.jsonLd.itemList('Companies hiring on OpenVibe.Work', shown.slice(0, 50).map((c) => ({ name: c.company, url: `${base}/companies/${c.slug}` })), { url: `${base}/companies` })],
             body: html`<h1>Companies hiring</h1>
 <p class="lede">${n(all.length)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
-<form class="ov-form filter-form" method="get" action="/companies" role="search"><label for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
+<form class="job-search is-one" method="get" action="/companies" role="search"><label class="sr-only" for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
 ${shown.length ? html`<ul class="home-cards">${shown.map((c) => html`<li><a href="/companies/${c.slug}"><b>${c.company}</b><span>${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} remote` : ''}</span></a></li>`)}</ul>`
         : notice(q ? 'No company with open listings matches that name.' : 'No open listings yet.', 'warn')}
 ${!q && all.length > shown.length ? html`<p class="muted small">The ${n(shown.length)} with the most openings. Find any other by name above.</p>` : ''}`,

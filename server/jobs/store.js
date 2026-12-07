@@ -318,7 +318,7 @@ const listSalaried = (s, limit = 4) => s.db.many(
 
 /** The ids of the newest live listings, for the sitemap: its own cap, so a big board cannot bloat the file. */
 const recentIds = (s, limit = 1000) => s.db.many(
-    `SELECT id FROM work_listings WHERE expired = false ORDER BY sort_at DESC, id DESC LIMIT $1`, [Math.min(1000, Math.max(1, limit))]);
+    `SELECT id, first_seen_at FROM work_listings WHERE expired = false ORDER BY sort_at DESC, id DESC LIMIT $1`, [Math.min(1000, Math.max(1, limit))]);
 
 
 
