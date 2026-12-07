@@ -153,10 +153,25 @@ const cardOf = (html, id) => {
             assert.strictEqual((await t.get(`/api/v1/jobs/${job.id}`)).status, 404, 'the API still offers it');
             // And the old link answers with the truth: gone, and the day we last saw it.
             const page = await t.get(`/jobs/${job.id}`);
-            assert.strictEqual(page.status, 404, 'a listing that is gone must not answer 200');
+            assert.strictEqual(page.status, 410, 'a listing that ended says it is gone for good');
+            // The page leads somewhere: open listings like it, never itself or another ended one.
+            const open = new Set((await t.ctx.s.db.many('SELECT id FROM work_listings WHERE expired = false')).map((r) => r.id));
+            const near = await t.ctx.s.db.many('SELECT id FROM work_listings').then(() => require('../server/jobs/store').similarListings(t.ctx.s, row, 6));
+            assert.ok(near.length > 0 && near.every((r) => r.id !== job.id && open.has(r.id)), 'the listings beside it are open ones');
+            assert.ok(page.text.includes('Similar jobs, still open') && near.every((r) => page.text.includes(`/jobs/${r.id}`)), 'and the page links them');
+            assert.ok(!page.text.includes('"JobPosting"'), 'an ended job is not offered to Google as a job');
             assert.ok(page.text.includes('No longer on the board'), 'the page does not say the listing is gone');
             assert.ok(page.text.includes(`Last seen on Remotive on ${dateWords(row.last_seen_at)}`), 'the page does not say when we last saw it');
             assert.ok(page.text.includes(job.url), 'the board\'s own listing is still linked');
+        });
+
+        await check('a search that matches nothing is not offered to search engines; endless filter combinations are not crawled', async () => {
+            const none = (await t.get('/jobs?q=zzqqxxnothing')).text;
+            const some = (await t.get('/jobs')).text;
+            assert.match(none, /<meta name="robots" content="noindex/);
+            assert.ok(!/<meta name="robots" content="noindex/.test(some), 'the list itself is indexed');
+            const robots = (await t.get('/robots.txt')).text;
+            assert.ok(/^Disallow: \/jobs\?\*&$/m.test(robots) && !/^Disallow: \/jobs$/m.test(robots), 'two filters or more are kept from crawlers, the list is not');
         });
 
         await check('outcome 7: a saved search says what it looks for and when it last ran, and its alerts come from Watch', async () => {
