@@ -50,7 +50,10 @@ button.sc-btn.sc-primary { border: 0; }
 .job-search { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 8px; align-items: center; margin: 12px 0; }
 .job-search input, .job-search select { font: inherit; width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border, #1f2d47); background: var(--bg-secondary, #0f1729); color: inherit; }
 .job-clear { font-size: .9rem; }
-@media (max-width: 720px) { .job-search { grid-template-columns: 1fr 1fr; } }
+/* On a phone the query and Search have full rows, and under 480 px every field does: nothing is cut (12-09, UI note #131:
+   "Remote or on-site" and the query were clipped, Search was half a row under a two-column grid). */
+@media (max-width: 720px) { .job-search { grid-template-columns: 1fr 1fr; } .job-search #q, .job-search button[type=submit] { grid-column: 1 / -1; } }
+@media (max-width: 480px) { .job-search { grid-template-columns: minmax(0, 1fr); } .job-search .job-clear { justify-self: start; } }
 /* One field and its button (/companies). */
 .job-search.is-one { grid-template-columns: minmax(0, 26rem) auto; justify-content: start; }
 .job-facets { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin: 8px 0 4px; font-size: .92rem; }
