@@ -424,9 +424,13 @@ ${groups.length ? html`<nav class="job-more" aria-label="More like this"><h2>Mor
 
     // ── Saved searches ───────────────────────────────────────
     function savedForm(req, filters, { problem = null } = {}) {
+        // A search brought here is "this search"; an empty form is a new one (UI note #262, 12-08: with nothing saved it
+        // read as if a search were already in hand), with browsing as the other way in.
+        const fromSearch = Boolean(filters.q || filters.location || filters.type || filters.remote);
         return html`${problem ? notice(problem, 'warn') : ''}
 <form class="saved-form" method="post" action="/saved">
-<fieldset><legend>Keep this search</legend>
+<fieldset><legend>${fromSearch ? 'Keep this search' : 'New saved search'}</legend>
+${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a href="/jobs">browse jobs</a> and keep a search from there.</p>`}
 <label>Words <input type="text" name="q" value="${filters.q}" maxlength="120" placeholder="Job title, skill, company"></label>
 <label>Location <input type="text" name="location" value="${filters.location}" maxlength="120"></label>
 <label>Job type <input type="text" name="type" value="${filters.type}" maxlength="60"></label>
@@ -435,7 +439,7 @@ ${groups.length ? html`<nav class="job-more" aria-label="More like this"><h2>Mor
 <option value="true"${filters.remote === 'true' ? raw(' selected') : ''}>Remote only</option>
 <option value="false"${filters.remote === 'false' ? raw(' selected') : ''}>On-site only</option>
 </select></label>
-<button class="sc-btn sc-primary" type="submit">Save this search</button>
+<button class="sc-btn sc-primary" type="submit">${fromSearch ? 'Save this search' : 'Save the search'}</button>
 </fieldset>
 </form>`;
     }

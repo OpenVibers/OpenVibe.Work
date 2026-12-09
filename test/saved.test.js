@@ -83,6 +83,10 @@ const { boot, check, done } = require('./helpers/boot');
             // Opening /saved shows the count, and is itself the act of looking.
             const page = await t.get('/saved', { as: kim });
             assert.strictEqual(page.status, 200);
+            // UI note #262 (12-08): with no search brought here the form is a new one, with browsing as the other way in.
+            assert.ok(page.text.includes('<legend>New saved search</legend>') && page.text.includes('<a href="/jobs">browse jobs</a>'), 'a new saved search');
+            const fromSearch = await t.get('/saved?q=engineer', { as: kim });
+            assert.ok(fromSearch.text.includes('<legend>Keep this search</legend>'), 'a search brought here is this search');
             assert.match(page.text, /1 new/);
             // Each saved search offers alerts: Watch's feed form with that search's feed filled in.
             const alert = /href="(https:\/\/openvibe\.watch\/watches\/new\?[^"]+)">Get alerts</.exec(page.text);
