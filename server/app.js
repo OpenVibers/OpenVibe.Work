@@ -166,7 +166,7 @@ async function createApp(opts = {}) {
                 // The feed's preview videos (ov-home.js watchPreview, the menu's Feed): without media-src, default-src 'self' refused them (2026-11-20).
                 mediaSrc: ["'self'", 'blob:', 'https:'],
                 // The navbar's Messages count asks Chat (openvibe-shared 4.130.0).
-                connectSrc: ["'self'", 'https://openvibe.chat', 'https://openvibe.network', 'https://cloudflareinsights.com', 'https://openvibe.events'],
+                connectSrc: ["'self'", 'https://openvibe.chat', 'https://openvibe.network', 'https://openvibe.media', 'https://cloudflareinsights.com', 'https://openvibe.events'],
                 frameSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.chat'],
                 frameAncestors: ["'none'"],
                 objectSrc: ["'none'"],
