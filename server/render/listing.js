@@ -9,6 +9,16 @@
  * the ingest kept.
  */
 const { html, badge } = require('./html');
+
+/**
+ * Where a remote job is, without saying Remote again (12-16, UI note #1374: "Social Media Manager:in (gn)" showed Remote as
+ * its green chip and again as its place). The chip says remote; the place keeps what is left ("Remote, Germany" → Germany).
+ */
+function placeOf(l) {
+    const loc = String(l.location || '');
+    if (!l.remote) return loc;
+    return loc.replace(/\bremote\b/ig, '').replace(/\(\s*\)/g, '').replace(/\s*[,;·|\/–—-]\s*(?=[,;·|\/–—-]|$)/g, '').replace(/^[\s,;·|\/–—:-]+|[\s,;·|\/–—:-]+$/g, '').replace(/\s+([,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
 const { stripHtml } = require('../jobs/text');
 const jobTypes = require('../jobs/job-types');
 
@@ -110,7 +120,7 @@ function listingItem(row, { source }) {
 ${initialTile(l.company)}
 <div class="job-main">
 <h3 class="job-title"><a href="/jobs/${l.id}">${l.title}</a></h3>
-<p class="job-meta"><span class="job-company">${l.company}</span><span class="job-location">${l.location || 'Location not given'}</span></p>
+<p class="job-meta"><span class="job-company">${l.company}</span>${placeOf(l) ? html`<span class="job-location">${placeOf(l)}</span>` : (l.remote ? '' : html`<span class="job-location">Location not given</span>`)}</p>
 <p class="job-chips">${l.remote ? html`<span class="chip chip-ok">Remote</span>` : ''}${typeText ? html`<span class="chip">${typeText}</span>` : ''}${l.tags.slice(0, 3).map((t) => html`<span class="chip chip-tag">${t}</span>`)}</p>
 ${salaryLine(row)}
 <p class="job-excerpt">${l.excerpt}</p>
@@ -154,4 +164,4 @@ function jobPosting(row, { siteUrl }) {
 const plainExcerpt = (row) => stripHtml(row.excerpt || '');
 
 module.exports = {
-    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, meta, salaryLine, jobTypeLabel };
+    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, meta, salaryLine, jobTypeLabel, placeOf };
