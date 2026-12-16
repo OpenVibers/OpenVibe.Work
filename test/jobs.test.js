@@ -210,6 +210,12 @@ const first = async (t, path) => (await t.get(path)).json();
             assert.match(html, /four a day/, 'Remotive\'s call limit is not stated');
         });
 
+        await check('the API page shows its field names as code, never as escaped tags (UI note #1335)', async () => {
+            const html = (await t.get('/docs')).text;
+            assert.ok(html.includes('each with <code>new_count</code>'), 'the saved searches row names new_count as code');
+            assert.ok(!/&lt;\/?code&gt;/.test(html), 'no escaped <code> anywhere on the page');
+        });
+
         await check('the sitemap carries the newest listings and the site\'s own pages, and no private path', async () => {
             const xml = (await t.get('/sitemap.xml')).text;
             const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
