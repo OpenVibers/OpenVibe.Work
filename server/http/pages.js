@@ -459,7 +459,7 @@ ${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a hre
     r.get('/companies', async (req, res) => {
         const all = await companies.list(s);
         const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
-        const shown = (q ? all.filter((c) => c.company.toLowerCase().includes(q.toLowerCase()) || c.slug.includes(companies.slugOf(q))) : all).slice(0, 300);
+        const shown = (q ? all.filter((c) => c.company.toLowerCase().includes(q.toLowerCase()) || companyLabel(c.company).toLowerCase().includes(q.toLowerCase()) || c.slug.includes(companies.slugOf(q))) : all).slice(0, 300);
         const base = String(config.baseUrl).replace(/\/+$/, '');
         page(req, res, {
             index: !q, cache: signedIn(req) ? null : PUBLIC_CACHE,
@@ -470,7 +470,7 @@ ${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a hre
             body: html`<h1>Companies hiring</h1>
 <p class="lede">${n(all.length)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
 <form class="job-search is-one" method="get" action="/companies" role="search"><label class="sr-only" for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name" data-ov-trending="off"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
-${shown.length ? html`<ul class="home-cards">${shown.map((c) => html`<li><a href="/companies/${c.slug}"><b>${c.company}</b><span>${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} remote` : ''}</span></a></li>`)}</ul>`
+${shown.length ? html`<ul class="home-cards">${shown.map((c) => html`<li><a href="/companies/${c.slug}"><b>${companyLabel(c.company)}</b><span>${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} remote` : ''}</span></a></li>`)}</ul>`
         : notice(q ? 'No company with open listings matches that name.' : 'No open listings yet.', 'warn')}
 ${!q && all.length > shown.length ? html`<p class="muted small">The ${n(shown.length)} with the most openings. Find any other by name above.</p>` : ''}`,
         });
@@ -478,26 +478,27 @@ ${!q && all.length > shown.length ? html`<p class="muted small">The ${n(shown.le
 
     r.get('/companies/:slug', async (req, res) => {
         const c = await companies.bySlug(s, req.params.slug);
-        if (c) c.company = companyLabel(c.company);
         if (!c) {
             return page(req, res, {
                 title: 'No open listings', crumbs: [{ label: 'Companies', href: '/companies' }, { label: 'Not found' }],
                 body: html`<h1>No open listings</h1><p>No company here has open listings at that address. A company's page goes once the boards stop showing its listings.</p><p><a href="/companies">Every company hiring</a></p>`,
             }, 404);
         }
+        const label = companyLabel(c.company);
+        const rows = c.rows.map((row) => ({ ...row, company: companyLabel(row.company) }));
         const base = String(config.baseUrl).replace(/\/+$/, '');
         const boards = c.sources.map((x) => { const src = sources.byId(x.source); return html`<a href="/sources#${x.source}">${src ? src.name : x.source}</a> (${n(x.count)})`; });
         page(req, res, {
             index: c.count >= COMPANY_INDEX_MIN, cache: signedIn(req) ? null : PUBLIC_CACHE,
-            title: `Jobs at ${c.company}`,
-            description: `${n(c.count)} open listing${c.count === 1 ? '' : 's'} at ${c.company}${c.remote ? `, ${n(c.remote)} remote` : ''}${c.places.length ? `, in ${c.places.slice(0, 3).map((p) => p.place).join(', ')}` : ''}, from the boards OpenVibe.Work reads, each linking back to the original listing.`.slice(0, 300),
-            crumbs: [{ label: 'Companies', href: '/companies' }, { label: c.company }], styles: [showcase.STYLESHEET],
-            jsonLd: [seo.jsonLd.itemList(`Jobs at ${c.company}`, c.rows.slice(0, 50).map((row) => ({ name: listing.fullTitle(row), url: `${base}/jobs/${row.id}` })), { url: `${base}/companies/${c.slug}` })],
-            body: html`<h1>Jobs at ${c.company}</h1>
+            title: `Jobs at ${label}`,
+            description: `${n(c.count)} open listing${c.count === 1 ? '' : 's'} at ${label}${c.remote ? `, ${n(c.remote)} remote` : ''}${c.places.length ? `, in ${c.places.slice(0, 3).map((p) => p.place).join(', ')}` : ''}, from the boards OpenVibe.Work reads, each linking back to the original listing.`.slice(0, 300),
+            crumbs: [{ label: 'Companies', href: '/companies' }, { label }], styles: [showcase.STYLESHEET],
+            jsonLd: [seo.jsonLd.itemList(`Jobs at ${label}`, rows.slice(0, 50).map((row) => ({ name: listing.fullTitle(row), url: `${base}/jobs/${row.id}` })), { url: `${base}/companies/${c.slug}` })],
+            body: html`<h1>Jobs at ${label}</h1>
 <p class="lede">${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} of them remote` : ''}${c.salaried ? html`, ${n(c.salaried)} stating the pay` : ''}. Listed on ${boards.length > 1 ? html`${boards.slice(0, -1).map((b, i) => html`${i ? ', ' : ''}${b}`)} and ${boards[boards.length - 1]}` : boards[0]}.</p>
 ${c.places.length ? html`<p class="small">Where: ${c.places.map((p, i) => html`${i ? ', ' : ''}<a href="/jobs?${new URLSearchParams({ q: c.company, location: p.place })}">${p.place}</a> (${n(p.count)})`)}</p>` : ''}
-<p class="job-alert"><a class="sc-btn" href="${alertHref(store.filtersOf({ q: c.company }))}">Get alerts for ${c.company}</a></p>
-${listing.listingList(c.rows, { sourceOf, empty: 'No open listings.' })}
+<p class="job-alert"><a class="sc-btn" href="${alertHref(store.filtersOf({ q: c.company }))}">Get alerts for ${label}</a></p>
+${listing.listingList(rows, { sourceOf, empty: 'No open listings.' })}
 ${c.count > c.rows.length ? html`<p><a class="sc-btn" href="/jobs?${new URLSearchParams({ q: c.company })}">All ${n(c.count)} in the search</a></p>` : ''}
 <p class="muted small">The company's name as the boards write it. Read each full listing on its board: every entry links back to it.</p>`,
         });

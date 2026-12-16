@@ -31,6 +31,21 @@ const companies = require('../server/jobs/companies');
         await add('job_00000000000000000000000003', 'acme widgets', 'Widget Lead');
         await add('job_00000000000000000000000004', 'Müller & Söhne GmbH', 'Schreiner');
 
+        await check('feed alias is visible and searchable but location and watch links use the board name', async () => {
+            await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed Engineer');
+            const path = '/companies/canonical-managed-posts';
+            for (const q of ['Job-board feed', 'Canonical_Managed_Posts']) {
+                const directory = await t.get('/companies?q=' + encodeURIComponent(q));
+                assert.ok(directory.text.includes('href="' + path + '"><b>Job-board feed</b>'));
+            }
+            const page = await t.get(path);
+            assert.ok(page.text.includes('<h1>Jobs at Job-board feed</h1>'));
+            assert.ok(page.text.includes('/jobs?q=Canonical_Managed_Posts&amp;location='));
+            const href = page.text.match(/href="([^"]+)">Get alerts for Job-board feed</)[1];
+            const feed = new URL(href.replace(/&amp;/g, '&')).searchParams.get('url');
+            assert.strictEqual(new URL(feed).searchParams.get('q').toLowerCase(), 'canonical_managed_posts');
+        });
+
         await check('SQL and JS agree on every slug in the table', async () => {
             const rows = await s.db.many(`SELECT company, ${companies.SLUG_SQL} AS slug FROM work_listings`, [companies.FROM, companies.TO]);
             for (const r of rows) assert.strictEqual(r.slug, companies.slugOf(r.company), r.company);
