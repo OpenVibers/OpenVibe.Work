@@ -64,7 +64,7 @@ function createPageRoutes(ctx) {
     // ── Search: one form, one set of filters, one place they are read ──
     const filterForm = (filters, { facets = null, disclosure = null, action = '/jobs' } = {}) => html`<form class="job-search" method="get" action="${action}" role="search">
 <label class="sr-only" for="q">Search listings</label>
-<input type="search" id="q" name="q" value="${filters.q}" placeholder="Job title, skill, company" maxlength="120">
+<input type="search" id="q" name="q" value="${filters.q}" placeholder="Job title, skill, company" maxlength="120" data-ov-trending="off">
 <label class="sr-only" for="location">Location</label>
 <input type="text" id="location" name="location" value="${filters.location}" placeholder="Location" maxlength="120">
 <label class="sr-only" for="remote">Remote</label>
@@ -417,7 +417,8 @@ ${l.posted_at ? html`<dt>Posted</dt><dd>${time(l.posted_at)}</dd>` : ''}
 </dl>`),
             }))}
 ${groups.length ? html`<nav class="job-more" aria-label="More like this"><h2>More like this</h2><ul class="home-chips">${groups.map((g) => html`<li><a href="${g.href}">${g.label}</a></li>`)}</ul></nav>` : ''}
-<p class="muted small">Found a problem with this listing, or want it gone? It is the board's listing, not ours — the source above is where it lives. In code: <code>GET /api/v1/jobs/${row.id}</code>.</p>
+<p class="muted small">Found a problem with this listing, or want it gone? It is the board's listing, not ours — the source above is where it lives.</p>
+<details class="muted small"><summary>Developers</summary><p><code>GET /api/v1/jobs/${row.id}</code></p></details>
 </article>`,
         });
     });
@@ -466,7 +467,7 @@ ${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a hre
             jsonLd: q ? [] : [seo.jsonLd.itemList('Companies hiring on OpenVibe.Work', shown.slice(0, 50).map((c) => ({ name: c.company, url: `${base}/companies/${c.slug}` })), { url: `${base}/companies` })],
             body: html`<h1>Companies hiring</h1>
 <p class="lede">${n(all.length)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
-<form class="job-search is-one" method="get" action="/companies" role="search"><label class="sr-only" for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
+<form class="job-search is-one" method="get" action="/companies" role="search"><label class="sr-only" for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name" data-ov-trending="off"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
 ${shown.length ? html`<ul class="home-cards">${shown.map((c) => html`<li><a href="/companies/${c.slug}"><b>${c.company}</b><span>${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} remote` : ''}</span></a></li>`)}</ul>`
         : notice(q ? 'No company with open listings matches that name.' : 'No open listings yet.', 'warn')}
 ${!q && all.length > shown.length ? html`<p class="muted small">The ${n(shown.length)} with the most openings. Find any other by name above.</p>` : ''}`,
