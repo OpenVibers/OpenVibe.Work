@@ -136,6 +136,8 @@ const cardOf = (html, id) => {
             assert.ok(cardOf(page, two.id).includes('<span class="chip">Permanent, Full time</span>'), 'the card does not say the job type in words');
             assert.ok(!page.includes('permanent, full_time'), 'a raw job type is shown');
             assert.match(page, />Full time <span class="facet-n">/, 'the facet is not in words');
+            // A count is grouped like Browse Jobs' (12-16, UI note #1286: '14501').
+            assert.doesNotMatch(page, /<span class="facet-n">\d{4,}<\/span>/, 'counts of 1,000 and over are grouped');
             // The facet links the canonical type, so the chip and the filter speak the same language.
             assert.ok(page.includes('href="/jobs?type=full-time"'), 'the facet does not link the canonical type');
             // The listing's own page says it in words too, and its tags are the cards' chips.

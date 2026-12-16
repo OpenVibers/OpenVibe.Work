@@ -82,7 +82,7 @@ ${facets ? facetBar(filters, facets, action, disclosure) : ''}`;
 
     /** The facets: what is actually in the result set, as links that set one filter and keep the rest. */
     const facetBar = (filters, facets, action, disclosure = null) => {
-        const link = (patch, label, active, count) => html`<li${active ? raw(' class="on"') : ''}><a href="${withFilters(filters, { ...patch, cursor: null }, action)}">${label}${count == null ? '' : html` <span class="facet-n">${count}</span>`}</a></li>`;
+        const link = (patch, label, active, count) => html`<li${active ? raw(' class="on"') : ''}><a href="${withFilters(filters, { ...patch, cursor: null }, action)}">${label}${count == null ? '' : html` <span class="facet-n">${Number(count).toLocaleString('en-US')}</span>`}</a></li>`;
         return html`<div class="job-facets">
 <p class="facet-head"><strong>${facets.matches}</strong> listing${facets.matches === 1 ? '' : 's'} match${facets.matches === 1 ? 'es' : ''} this search${disclosure ? html` <span class="muted">· ${disclosureLine(disclosure)}</span>` : ''}</p>
 <ul class="facets" aria-label="Remote"><li class="facet-label">Workplace</li>
