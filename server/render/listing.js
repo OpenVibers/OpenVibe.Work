@@ -113,6 +113,17 @@ function initialTile(company) {
 }
 
 /** One listing in a list, as a card: who, what and where at a glance, two lines of the excerpt, and the link back. */
+
+/** A source tag that says what a chip beside it already says (12-16, UI note #1423: "Remote" as the green workplace chip
+ *  and again as a gray tag): the tag is left out. */
+function repeatsChip(tag, l, typeText) {
+    const t = String(tag || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!t) return true;
+    if (l.remote && /^(?:remote|fully remote|remote first|100 remote|work from home|wfh|home office)$/.test(t)) return true;
+    const type = String(typeText || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    return !!type && t === type;
+}
+
 function listingItem(row, { source }) {
     const l = meta(row);
     const typeText = jobTypeLabel(l.job_type);
@@ -121,7 +132,7 @@ ${initialTile(l.company)}
 <div class="job-main">
 <h3 class="job-title"><a href="/jobs/${l.id}">${l.title}</a></h3>
 <p class="job-meta"><span class="job-company">${l.company}</span>${placeOf(l) ? html`<span class="job-location">${placeOf(l)}</span>` : (l.remote ? '' : html`<span class="job-location">Location not given</span>`)}</p>
-<p class="job-chips">${l.remote ? html`<span class="chip chip-ok">Remote</span>` : ''}${typeText ? html`<span class="chip">${typeText}</span>` : ''}${l.tags.slice(0, 3).map((t) => html`<span class="chip chip-tag">${t}</span>`)}</p>
+<p class="job-chips">${l.remote ? html`<span class="chip chip-ok">Remote</span>` : ''}${typeText ? html`<span class="chip">${typeText}</span>` : ''}${l.tags.filter((t) => !repeatsChip(t, l, typeText)).slice(0, 3).map((t) => html`<span class="chip chip-tag">${t}</span>`)}</p>
 ${salaryLine(row)}
 <p class="job-excerpt">${l.excerpt}</p>
 ${provenance(row, source)}
