@@ -73,8 +73,21 @@ const meta = (row) => ({
  * The salary, in the board's own words, or the plain truth that the board gave none: never a guess, never a range we
  * worked out ourselves. The same line is on the card and on the listing's own page, so they cannot drift apart.
  */
+// A pay figure the listing's own text states, with its words around it ("up to £85,000 DOE"), after a pay word.
+const STATED_PAY = /\b(?:salary|pay|compensation|wage|rate)\b[^.\n]{0,24}?((?:up to |from )?[£$€]\s?\d[\d,.]*(?:\s?[kK]\b)?(?:\s?(?:-|–|to)\s?[£$€]?\s?\d[\d,.]*(?:\s?[kK]\b)?)?(?:\s(?:per|a|an)\s(?:year|annum|hour|month|week|day)\b)?(?:\s?\+?\s?(?:DOE|OTE)\b)?)/i;
+
+/** The pay the listing's excerpt states, in its own words, or ''. */
+function statedPay(row) {
+    const m = STATED_PAY.exec(String((row && row.excerpt) || ''));
+    return m ? m[1].trim() : '';
+}
+
 function salaryLine(row, { note = false } = {}) {
     const salary = String((row && row.salary) || '').trim();
+    // No salary field, but the listing's text states one (12-16, UI note #1469: "Salary not listed by the employer" over
+    // "Salary up to £85,000 DOE"): quote it, marked as from the text.
+    const stated = salary ? '' : statedPay(row);
+    if (stated) return html`<p class="job-pay">Salary: ${stated} <span class="muted small">(from the listing's text)</span></p>`;
     if (!salary) return html`<p class="job-pay muted">Salary not listed by the employer</p>`;
     return html`<p class="job-pay">Salary: ${salary}${note ? html` <span class="muted small">(as the board gives it)</span>` : ''}</p>`;
 }
