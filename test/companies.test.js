@@ -46,8 +46,8 @@ const companies = require('../server/jobs/companies');
             const page = await t.get('/companies?q=Canonical_Managed_Posts');
             assert.match(page.text, /notice warn/);
             assert.match(page.text, /job-board feed, not a company page/);
-            assert.match(page.text, /Job-board feed/);
-            assert.doesNotMatch(page.text, />Canonical_Managed_Posts</);
+            assert.match(page.text, /<b>Job-board feed<\/b>/);
+            assert.doesNotMatch(page.text, /<b>Canonical_Managed_Posts<\/b>/);
         });
 
         await check('the index: every company by openings, one entry per slug, the most common spelling; found by name', async () => {
