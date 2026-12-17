@@ -264,6 +264,8 @@ async function createApp(opts = {}) {
         app.use((req, res, next) => {
             if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
             const p = String(req.path || '');
+            // Every other /.well-known/ file belongs to discovery: mcp.md is not a page twin.
+            if (p.startsWith('/.well-known/')) return next();
             if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
             return next();
