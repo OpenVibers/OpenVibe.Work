@@ -18,6 +18,7 @@ const store = require('../jobs/store');
 const companies = require('../jobs/companies');
 const landing = require('../jobs/landing');
 const sources = require('../jobs/sources');
+const listing = require('../render/listing');
 
 const SITE_NAME = 'OpenVibe.Work';
 const DESCRIPTION = 'OpenVibe.Work — Find work on open job boards. Every listing names its source; searchable and free to read, no account needed.';
@@ -79,6 +80,47 @@ function createDiscoveryRoutes(ctx) {
             + `# Agent manifest: ${abs('/.well-known/agent.json')}\n`);
     });
 
+    // The newest public job listings as RSS and Atom through openvibe-shared/seo.feedXml.
+    const isoOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+    const feedUpdatedOf = (items) => items.reduce((max, it) => (it.updated && (!max || it.updated > max) ? it.updated : max), null) || siteUpdated() || '1970-01-01T00:00:00.000Z';
+    async function feedItems() {
+        const p = await store.search(s, {}, { limit: 50 });
+        return p.rows.filter((row) => !row.expired).map((row) => {
+            const l = listing.meta(row);
+            const url = abs(`/jobs/${row.id}`);
+            const source = sources.byId(row.source);
+            const where = [listing.placeOf(l), l.remote && !/remote/i.test(String(l.location || '')) ? 'Remote' : '', listing.jobTypeLabel(l.job_type)].filter(Boolean).join(' · ');
+            const at = isoOf(l.posted_at) || isoOf(row.first_seen_at) || isoOf(row.fetched_at) || isoOf(row.sort_at);
+            return {
+                title: listing.fullTitle(l).slice(0, 160),
+                link: url,
+                guid: url,
+                description: [where, listing.plainExcerpt(row).slice(0, 300), source ? `Listing from ${source.name}` : ''].filter(Boolean).join(' — ').slice(0, 500),
+                ...(at ? { published: at, updated: at } : {}),
+            };
+        });
+    }
+    const sendFeed = async (req, res, format) => {
+        const items = await feedItems();
+        const xml = seo.feedXml({
+            title: 'OpenVibe.Work — new job listings',
+            link: abs('/jobs'),
+            description: DESCRIPTION,
+            language: 'en',
+            publisher: { name: SITE_NAME, url: abs('/') },
+            updated: feedUpdatedOf(items),
+            selfUrl: abs(format === 'rss' ? '/feed.xml' : '/feed.atom'),
+            items,
+        }, { format });
+        const etag = `"${require('crypto').createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
+        res.type(format === 'rss' ? 'application/rss+xml' : 'application/atom+xml').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(xml);
+    };
+    r.get('/feed.xml', async (req, res) => { await sendFeed(req, res, 'rss'); });
+    r.get('/feed.atom', async (req, res) => { await sendFeed(req, res, 'atom'); });
+
     r.get('/llms.txt', (_req, res) => {
         res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsTxt({
             name: SITE_NAME,
@@ -101,6 +143,7 @@ function createDiscoveryRoutes(ctx) {
             ],
             optional: [
                 { title: 'What shipped on OpenVibe.Work', url: abs('/updates') },
+                { title: 'Feeds', url: abs('/feed.xml'), note: `RSS, and Atom at ${abs('/feed.atom')}` },
                 { title: 'Sitemap', url: abs('/sitemap.xml') },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
                 { title: 'Release metadata (JSON)', url: abs('/release.json') },
