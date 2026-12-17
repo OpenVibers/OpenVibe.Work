@@ -110,6 +110,13 @@ function createDiscoveryRoutes(ctx) {
         }));
     });
 
+    r.get('/.well-known/mcp.json', (_req, res) => {
+        res.type('application/json').set('Cache-Control', TEXT).send(JSON.stringify({ name: SITE_NAME, description: DESCRIPTION, url: site, mcpServers: { openvibe: { url: 'https://connect.openvibe.network/mcp', transport: 'streamable-http' } } }));
+    });
+    r.get('/.well-known/mcp.md', (_req, res) => {
+        res.type('text/markdown').set('Cache-Control', TEXT).send(['# OpenVibe.Work and MCP', '', 'Public job listings from open boards are readable at ' + site + '/jobs.', 'OpenVibe Connect exposes MCP over streamable HTTP at https://connect.openvibe.network/mcp.', 'Every public page also has a Markdown twin at the same address plus ".md".'].join('\n'));
+    });
+
     r.get('/llms-full.txt', (_req, res) => {
         const pages = publicPages().map((p) => ({ url: p.path, title: PAGE_TEXT[p.path][0], text: PAGE_TEXT[p.path][1] }));
         res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsFull({

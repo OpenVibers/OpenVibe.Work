@@ -19,7 +19,7 @@ function placeOf(l) {
     if (!l.remote) return loc;
     return loc.replace(/\bremote\b/ig, '').replace(/\(\s*\)/g, '').replace(/\s*[,;·|\/–—-]\s*(?=[,;·|\/–—-]|$)/g, '').replace(/^[\s,;·|\/–—:-]+|[\s,;·|\/–—:-]+$/g, '').replace(/\s+([,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
 }
-const { stripHtml } = require('../jobs/text');
+const { stripHtml, repairText } = require('../jobs/text');
 const jobTypes = require('../jobs/job-types');
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -50,16 +50,16 @@ function fullTitle(l) {
 const meta = (row) => ({
     id: row.id,
     url: row.url,
-    title: row.title,
-    company: row.company,
+    title: repairText(row.title),
+    company: repairText(row.company),
     // A board's location can repeat a part ("Berlin, Berlin, Deutschland", "Manchester, Manchester, United Kingdom":
     // 415 of 15,520 listings on 2026-11-02); a part that equals the one before it is said once.
-    location: String(row.location || '').split(',').map((p) => p.trim()).filter((p, i, a) => p && (i === 0 || p.toLowerCase() !== a[i - 1].toLowerCase())).join(', '),
+    location: repairText(String(row.location || '')).split(',').map((p) => p.trim()).filter((p, i, a) => p && (i === 0 || p.toLowerCase() !== a[i - 1].toLowerCase())).join(', '),
     remote: !!row.remote,
-    tags: String(row.tags || '').split(',').map((t) => t.trim()).filter(Boolean),
-    job_type: row.job_type || '',
-    salary: row.salary || '',
-    excerpt: row.excerpt,
+    tags: String(row.tags || '').split(',').map((t) => repairText(t).trim()).filter(Boolean),
+    job_type: repairText(row.job_type || ''),
+    salary: repairText(row.salary || ''),
+    excerpt: repairText(row.excerpt),
     posted_at: row.posted_at || null,
     source: row.source,
     source_id: row.source_id || '',
