@@ -66,7 +66,7 @@ const PRIVATE = ['/auth/', '/api/'];
             assert.strictEqual(doc.mcpServers.openvibe.transport, 'streamable-http');
             const md = await t.get('/.well-known/mcp.md');
             assert.strictEqual(md.status, 200);
-            assert.match(String(md.headers['content-type']), /^text\/markdown/);
+            assert.match(String(md.headers.get('content-type')), /^text\/markdown/);
             assert.ok(md.text.includes('https://connect.openvibe.network/mcp'));
         });
 
