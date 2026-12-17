@@ -372,7 +372,9 @@ const beginFetch = (s, sourceId, startedAt) => s.db.query(
     [sourceId, startedAt]);
 
 const finishFetch = (s, sourceId, { ok, listings, error, finishedAt }) => s.db.query(
-    'UPDATE work_source_fetches SET finished_at = $2, ok = $3, listings = $4, error = $5 WHERE source = $1',
+    `UPDATE work_source_fetches SET finished_at = $2, ok = $3,
+            last_ok_at = CASE WHEN $3 THEN $2 ELSE last_ok_at END,
+            listings = $4, error = $5 WHERE source = $1`,
     [sourceId, finishedAt, ok, listings, error ? String(error).slice(0, 300) : null]);
 
 async function sourceFetches(s) {

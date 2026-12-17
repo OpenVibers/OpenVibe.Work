@@ -764,9 +764,10 @@ ${addForm()}`,
 <p>Every listing here comes from one of these boards, read through its public API. We keep the board's own id and URL for each listing, show a short excerpt, and link to the original on every page that shows it. Nothing is republished, and no board is read more often than its terms allow.</p>
 ${sources.SOURCES.map((src) => {
                 const f = fetches.get(src.id);
+                const okAt = f && (f.last_ok_at || (f.ok ? f.started_at : null));
                 return html`<section class="source-block" id="${src.id}" aria-labelledby="h-${src.id}">
 <h2 id="h-${src.id}"><a href="${src.homepage}" rel="noopener">${src.name}</a></h2>
-<p class="source-latest">Latest successful refresh: ${f && f.ok ? time(f.started_at) : f && f.started_at ? html`not recorded — the last attempt at ${time(f.started_at)} failed` : 'not read yet'} · ${(counts.get(src.id) || {}).count || 0} live listing(s) · <a href="${src.homepage}" rel="noopener">Open ${src.name}</a></p>
+<p class="source-latest">Latest successful refresh: ${okAt ? time(okAt) : 'not recorded'}${f && !f.ok && f.started_at ? html` — the last attempt at ${time(f.started_at)} failed` : ''} · ${(counts.get(src.id) || {}).count || 0} live listing(s) · <a href="${src.homepage}" rel="noopener">Open ${src.name}</a></p>
 <h3>Its terms, as applied here</h3>
 <p>${src.terms}</p>
 <p class="source-attribution">Every listing from this board is shown as: <strong>${src.attribution}</strong>, linked back to the original. On this site that means:</p>
