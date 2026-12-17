@@ -54,6 +54,13 @@ const companies = require('../server/jobs/companies');
             const companyCount = allCompanies.filter((c) => c.company !== 'Canonical_Managed_Posts').length;
             assert.ok(page.text.includes(`${companyCount} companies have open listings`), 'feed is not counted as a company');
             assert.doesNotMatch(page.text, /"name":"Job-board feed"/, 'feed is not in the JSON-LD company list');
+            const bare = await t.get('/companies');
+            const blocks = [...bare.text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+            const list = blocks.find((b) => b['@type'] === 'ItemList');
+            assert.ok(list, 'the companies page has an ItemList');
+            const names = list.itemListElement.map((x) => x.name);
+            assert.ok(names.includes('ACME Widgets'), 'the ItemList names a real company');
+            assert.ok(!names.includes('Job-board feed'), 'the ItemList does not count the feed as a company');
         });
 
         await check('the index: every company by openings, one entry per slug, the most common spelling; found by name', async () => {
