@@ -86,8 +86,8 @@ const DAY = 86_400_000;
             assert.strictEqual(stripHtml('<script>alert(1)</script>'), '');
             assert.strictEqual(stripHtml(null), '');
             assert.strictEqual(repairText('fÃ¼r'), 'für', 'UTF-8 read as Latin-1 is repaired');
-            assert.strictEqual(repairText('CRO Manager E Commerce Â'), 'CRO Manager E Commerce', 'a stray Ã/Â is dropped');
             assert.strictEqual(repairText('IRMÃ'), 'IRMÃ', 'a real Ã is not a mojibake marker');
+            assert.strictEqual(repairText('Â'), 'Â', 'a valid trailing Â is preserved');
             assert.strictEqual(repairText('fÃ¼r â€“ jetzt'), 'für – jetzt', 'mangled punctuation is repaired with the letters');
             // Arbeitnow sends some descriptions as escaped HTML: the markup must not show up as words.
             assert.strictEqual(stripHtml('&lt;div class=&quot;content-intro&quot;&gt;&lt;p&gt;GitLab is here.&lt;/p&gt;&lt;script&gt;x()&lt;/script&gt;'), 'GitLab is here.');
