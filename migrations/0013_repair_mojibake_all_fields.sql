@@ -5,14 +5,11 @@ CREATE OR REPLACE FUNCTION work_repair_mojibake_0013(value text) RETURNS text LA
 DECLARE fixed text;
 BEGIN
     IF value IS NULL THEN RETURN value; END IF;
-    -- Windows-1252 punctuation that a browser rendered as UTF-8 bytes, and a stray trailing Â.
-    value := replace(replace(replace(replace(replace(replace(replace(replace(value, 'â€“', '–'), 'â€”', '—'), 'â€œ', '“'), 'â€', '”'), 'â€™', '’'), 'â€˜', '‘'), 'â€¦', '…'), 'Â·', '·');
-    value := regexp_replace(value, '\s+Â\s*$', '', 'g');
     IF value !~ '[ÃÂ]' THEN RETURN value; END IF;
     BEGIN
         fixed := convert_from(convert_to(value, 'LATIN1'), 'UTF8');
         IF fixed IS NOT NULL AND fixed !~ '\uFFFD' THEN
-            RETURN regexp_replace(regexp_replace(fixed, '\s+Â\s*$', '', 'g'), '\s{2,}', ' ', 'g');
+            RETURN fixed;
         END IF;
     EXCEPTION WHEN others THEN
         RETURN value;
