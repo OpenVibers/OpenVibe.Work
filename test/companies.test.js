@@ -41,6 +41,28 @@ const companies = require('../server/jobs/companies');
             assert.strictEqual(String(row.idx), 'work_listings_company_slug');
         });
 
+        await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed listing');
+        await check('the companies index names the job-board feed and warns that it is not a company page', async () => {
+            const page = await t.get('/companies?q=Canonical_Managed_Posts');
+            assert.match(page.text, /notice warn/);
+            assert.match(page.text, /job-board feed, not a company page/);
+            assert.match(page.text, /<b>Job-board feed<\/b>/);
+            assert.doesNotMatch(page.text, /<b>Canonical_Managed_Posts<\/b>/);
+            const feedSearch = await t.get('/companies?q=Job-board%20feed');
+            assert.match(feedSearch.text, /<b>Job-board feed<\/b>/);
+            const allCompanies = await companies.list(s);
+            const companyCount = allCompanies.filter((c) => c.company !== 'Canonical_Managed_Posts').length;
+            assert.ok(page.text.includes(`${companyCount} companies have open listings`), 'feed is not counted as a company');
+            assert.doesNotMatch(page.text, /"name":"Job-board feed"/, 'feed is not in the JSON-LD company list');
+            const bare = await t.get('/companies');
+            const blocks = [...bare.text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+            const list = blocks.find((b) => b['@type'] === 'ItemList');
+            assert.ok(list, 'the companies page has an ItemList');
+            const names = list.itemListElement.map((x) => x.name);
+            assert.ok(names.includes('ACME Widgets'), 'the ItemList names a real company');
+            assert.ok(!names.includes('Job-board feed'), 'the ItemList does not count the feed as a company');
+        });
+
         await check('the index: every company by openings, one entry per slug, the most common spelling; found by name', async () => {
             const all = await companies.list(s);
             const acme = all.find((c) => c.slug === 'acme-widgets');
