@@ -41,6 +41,15 @@ const companies = require('../server/jobs/companies');
             assert.strictEqual(String(row.idx), 'work_listings_company_slug');
         });
 
+        await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed listing');
+        await check('the companies index names the job-board feed and warns that it is not a company page', async () => {
+            const page = await t.get('/companies?q=Canonical_Managed_Posts');
+            assert.match(page.text, /notice warn/);
+            assert.match(page.text, /job-board feed, not a company page/);
+            assert.match(page.text, /Job-board feed/);
+            assert.doesNotMatch(page.text, />Canonical_Managed_Posts</);
+        });
+
         await check('the index: every company by openings, one entry per slug, the most common spelling; found by name', async () => {
             const all = await companies.list(s);
             const acme = all.find((c) => c.slug === 'acme-widgets');
