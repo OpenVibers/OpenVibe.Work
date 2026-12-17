@@ -11,6 +11,19 @@ const EXCERPT_CHARS = 300;
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'", '#34': '"', '#38': '&', '#60': '<', '#62': '>' };
 
+/** UTF-8 read as Latin-1 ("fÃ¼r" for "für") and a stray Â left by a mangled entity in a board's title. */
+function repairText(value) {
+    let s = String(value == null ? '' : value);
+    // Convert only runs that are unmistakably double-encoded UTF-8: Ã/Â followed by a continuation byte, or the
+    // three-character Windows-1252 punctuation forms (â€“ etc.). Correct German/Portuguese text without these runs is untouched.
+    s = s.replace(/(?:Ã[\u0080-\u00BF]|Â[\u0080-\u00BF]|â€[\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u02C6\u02DC\u2013\u2014\u2018\u2019\u201A\u201C\u201D\u201E\u2020\u2021\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]+)+/g, (m) => {
+        try { const fixed = Buffer.from(m, 'latin1').toString('utf8'); return fixed.includes('\uFFFD') ? m : fixed; } catch { return m; }
+    });
+    // A lone Ã/Â at the end is a mangled entity, not a letter: Argh."Â" on an Arbeitnow title.
+    s = s.replace(/\s*[ÂÃ]\s*$/u, '').replace(/\s{2,}/g, ' ');
+    return s;
+}
+
 function decode(text) {
     return String(text).replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, body) => {
         const key = body.toLowerCase();
@@ -34,7 +47,7 @@ function stripOnce(s) {
     // Block boundaries become a space so words either side do not run together.
     s = s.replace(/<\/?(br|p|div|li|ul|ol|tr|td|th|h[1-6]|section|article|header|footer|blockquote|pre|figure|hr)\b[^>]*>/gi, ' ');
     s = s.replace(/<[^>]*>/g, ' ');
-    return decode(s);
+    return repairText(decode(s));
 }
 
 function stripHtml(html) {
@@ -59,4 +72,4 @@ function excerpt(html, max = EXCERPT_CHARS) {
     return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—]+$/, '')}…`;
 }
 
-module.exports = { stripHtml, excerpt, EXCERPT_CHARS };
+module.exports = { stripHtml, excerpt, repairText, EXCERPT_CHARS };

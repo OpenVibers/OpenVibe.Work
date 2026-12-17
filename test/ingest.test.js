@@ -75,7 +75,7 @@ const DAY = 86_400_000;
         });
 
         await check('the text helper strips markup and entities, and cuts a long excerpt on a word', () => {
-            const { stripHtml, excerpt, EXCERPT_CHARS } = require('../server/jobs/text');
+            const { stripHtml, excerpt, repairText, EXCERPT_CHARS } = require('../server/jobs/text');
             assert.strictEqual(stripHtml('<p>Hello&nbsp;<b>world</b> — it&#39;s 5 &amp; 6 &lt;ok&gt;</p>'), "Hello world — it's 5 & 6 ok");
             assert.strictEqual(stripHtml('<div>a</div><div>b</div>'), 'a b');
             // A block boundary before the sentence's own stop leaves no space before it (2026-11-02, a German listing);
@@ -85,6 +85,8 @@ const DAY = 86_400_000;
             assert.strictEqual(stripHtml('<style>p{color:red}</style><p>real</p>'), 'real');
             assert.strictEqual(stripHtml('<script>alert(1)</script>'), '');
             assert.strictEqual(stripHtml(null), '');
+            assert.strictEqual(repairText('fÃ¼r'), 'für', 'UTF-8 read as Latin-1 is repaired');
+            assert.strictEqual(repairText('CRO Manager E Commerce Â'), 'CRO Manager E Commerce', 'a stray Ã/Â is dropped');
             // Arbeitnow sends some descriptions as escaped HTML: the markup must not show up as words.
             assert.strictEqual(stripHtml('&lt;div class=&quot;content-intro&quot;&gt;&lt;p&gt;GitLab is here.&lt;/p&gt;&lt;script&gt;x()&lt;/script&gt;'), 'GitLab is here.');
             // A doubly-encoded tag decodes to text and is then dropped, never re-formed into markup.

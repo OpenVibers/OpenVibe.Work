@@ -766,7 +766,7 @@ ${sources.SOURCES.map((src) => {
                 const f = fetches.get(src.id);
                 return html`<section class="source-block" id="${src.id}" aria-labelledby="h-${src.id}">
 <h2 id="h-${src.id}"><a href="${src.homepage}" rel="noopener">${src.name}</a></h2>
-<p class="muted small">${(counts.get(src.id) || {}).count || 0} live listing(s) from this board right now.</p>
+<p class="source-latest">Latest successful refresh: ${f && f.ok ? time(f.started_at) : f && f.started_at ? html`not recorded — the last attempt at ${time(f.started_at)} failed` : 'not read yet'} · ${(counts.get(src.id) || {}).count || 0} live listing(s) · <a href="${src.homepage}" rel="noopener">Open ${src.name}</a></p>
 <h3>Its terms, as applied here</h3>
 <p>${src.terms}</p>
 <p class="source-attribution">Every listing from this board is shown as: <strong>${src.attribution}</strong>, linked back to the original. On this site that means:</p>

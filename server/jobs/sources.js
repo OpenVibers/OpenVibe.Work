@@ -21,7 +21,7 @@
  *   { source_id, url, title, company, location, remote, tags[], job_type, salary, posted_at, description_html }
  */
 
-const { excerpt } = require('./text');
+const { excerpt, repairText } = require('./text');
 
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
 const list = (v, n = 12) => (Array.isArray(v) ? v : [v]).filter((x) => x != null && String(x).trim()).map((x) => clip(x, 60)).slice(0, n);
@@ -153,13 +153,13 @@ function toRow(raw, { sourceId, fetchedAt, idOf }) {
         source: sourceId,
         source_id: String(raw.source_id),
         url,
-        title: String(raw.title),
-        company: String(raw.company),
-        location: raw.location || null,
+        title: repairText(String(raw.title)),
+        company: repairText(String(raw.company)),
+        location: raw.location ? repairText(raw.location) : null,
         remote: !!raw.remote,
         tags: tags.join(', '),
-        job_type: raw.job_type || null,
-        salary: raw.salary || null,
+        job_type: raw.job_type ? repairText(raw.job_type) : null,
+        salary: raw.salary ? repairText(raw.salary) : null,
         excerpt: excerpt(raw.description_html).slice(0, 400),
         posted_at: raw.posted_at || null,
         sort_at: raw.posted_at || fetchedAt,
