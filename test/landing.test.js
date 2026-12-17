@@ -121,6 +121,15 @@ const landing = require('../server/jobs/landing');
             assert.ok(twin.text.includes('Jobs in Munich') && twin.text.includes('Product Designer'));
         });
 
+        await check('Sources leads each board with its refresh and a link to the original board', async () => {
+            const r = await t.get('/sources');
+            assert.strictEqual(r.status, 200);
+            const block = (/<section class="source-block"[\s\S]*?<\/section>/.exec(r.text) || [''])[0];
+            assert.ok(block.includes('Latest successful refresh:'), block.slice(0, 300));
+            assert.ok(block.indexOf('Latest successful refresh:') < block.indexOf('Its terms, as applied here'), 'the refresh leads the integration details');
+            assert.ok(block.includes('Open Arbeitnow'), 'the original board is a visible link');
+        });
+
         await check('a listing that ends leaves its pages', async () => {
             await s.db.query("UPDATE work_listings SET expired = true WHERE location = 'Berlin'");
             assert.strictEqual((await t.get('/jobs/in/berlin')).status, 404);
