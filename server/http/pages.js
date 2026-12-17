@@ -471,7 +471,7 @@ ${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a hre
 <p class="lede">${n(all.length)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
 <form class="job-search is-one" method="get" action="/companies" role="search"><label class="sr-only" for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name" data-ov-trending="off"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
 ${shown.length ? html`<ul class="home-cards">${shown.map((c) => html`<li><a href="/companies/${c.slug}"><b>${c.company}</b><span>${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} remote` : ''}</span></a></li>`)}</ul>`
-        : notice(q ? 'No company with open listings matches that name.' : 'No open listings yet.', 'warn')}
+        : notice(q ? `No company with open listings matches “${q}”.` : 'No open listings yet.', 'info')}
 ${!q && all.length > shown.length ? html`<p class="muted small">The ${n(shown.length)} with the most openings. Find any other by name above.</p>` : ''}`,
         });
     });
