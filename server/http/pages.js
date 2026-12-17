@@ -1,4 +1,5 @@
 'use strict';
+const { repairText } = require('../jobs/text');
 
 const companyLabel = (name) => (name === 'Canonical_Managed_Posts' ? 'Job-board feed' : name);
 
@@ -147,6 +148,8 @@ ${facets.type.map((t) => link({ type: t.type }, t.label, filters.type === t.type
     function sourceScene(rows, sourceOf) {
         const tile = (row, cls) => {
             const l = listing.meta(row);
+        for (const k of ['title', 'company', 'location', 'job_type', 'salary', 'excerpt']) if (l[k]) l[k] = repairText(l[k]);
+        if (l.tags) l.tags = l.tags.map(repairText);
             const src = sourceOf(row) || {};
             return html`<a class="wk-scene-card ${cls}" href="/jobs/${l.id}"${cls === 'is-front' ? '' : raw(' tabindex="-1" aria-hidden="true"')}>
 <span class="wk-scene-src"><i aria-hidden="true"></i>From ${src.name || 'a public board'}</span>
