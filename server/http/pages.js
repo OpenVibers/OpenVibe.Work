@@ -462,15 +462,15 @@ ${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a hre
     r.get('/companies', async (req, res) => {
         const all = await companies.list(s);
         const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
-        const shown = (q ? all.filter((c) => c.company.toLowerCase().includes(q.toLowerCase()) || c.slug.includes(companies.slugOf(q))) : all).slice(0, 300);
+        const shown = (q ? all.filter((c) => c.company.toLowerCase().includes(q.toLowerCase()) || companyLabel(c.company).toLowerCase().includes(q.toLowerCase()) || c.slug.includes(companies.slugOf(q))) : all).slice(0, 300);
         const companyCount = all.filter((c) => c.company !== 'Canonical_Managed_Posts').length;
         const base = String(config.baseUrl).replace(/\/+$/, '');
         page(req, res, {
             index: !q, cache: signedIn(req) ? null : PUBLIC_CACHE,
             title: q ? `Companies matching “${q}”` : 'Companies hiring',
-            description: `${n(all.length)} companies with open listings on OpenVibe.Work, most openings first, each with its jobs, where they are and which boards list them.`,
+            description: `${n(companyCount)} companies with open listings on OpenVibe.Work, most openings first, each with its jobs, where they are and which boards list them.`,
             crumbs: [{ label: 'Companies' }], styles: [showcase.STYLESHEET], localStyles: ['css/home.css'],
-            jsonLd: q ? [] : [seo.jsonLd.itemList('Companies hiring on OpenVibe.Work', shown.slice(0, 50).map((c) => ({ name: companyLabel(c.company), url: `${base}/companies/${c.slug}` })), { url: `${base}/companies` })],
+            jsonLd: q ? [] : [seo.jsonLd.itemList('Companies hiring on OpenVibe.Work', shown.filter((c) => c.company !== 'Canonical_Managed_Posts').slice(0, 50).map((c) => ({ name: companyLabel(c.company), url: `${base}/companies/${c.slug}` })), { url: `${base}/companies` })],
             body: html`<h1>Companies hiring</h1>
 <p class="lede">${n(companyCount)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
 ${all.some((c) => c.company === 'Canonical_Managed_Posts') ? notice('Some listings come from a job-board feed, not a company page. They are grouped under “Job-board feed”.', 'warn') : ''}
