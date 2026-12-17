@@ -11,17 +11,35 @@ const EXCERPT_CHARS = 300;
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'", '#34': '"', '#38': '&', '#60': '<', '#62': '>' };
 
-/** UTF-8 read as Latin-1 ("fÃ¼r" for "für") and a stray Â left by a mangled entity in a board's title. */
+/**
+ * Repair text that a board double-encoded: UTF-8 bytes read as Latin-1/Windows-1252 ("fÃ¼r" for "für", "â€“" for
+ * "–"). A run is changed only when its bytes decode as valid UTF-8 and re-encode to exactly those bytes, so valid
+ * text such as "IRMÃ" is left alone. A lone trailing "Â" after whitespace is a mangled entity, not a letter.
+ */
+const CP1252 = { '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a, '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f };
+function mojibakeBytes(run) {
+    const out = [];
+    for (const ch of String(run)) {
+        const cp = ch.codePointAt(0);
+        if (cp <= 0xff) out.push(cp);
+        else if (Object.prototype.hasOwnProperty.call(CP1252, ch)) out.push(CP1252[ch]);
+        else return null;
+    }
+    return Buffer.from(out);
+}
+function repairRun(run) {
+    const bytes = mojibakeBytes(run);
+    if (!bytes) return run;
+    const fixed = bytes.toString('utf8');
+    if (fixed.includes('\uFFFD') || !Buffer.from(fixed, 'utf8').equals(bytes)) return run;
+    return fixed;
+}
 function repairText(value) {
-    let s = String(value == null ? '' : value);
-    // Convert only runs that are unmistakably double-encoded UTF-8: Ã/Â followed by a continuation byte, or the
-    // three-character Windows-1252 punctuation forms (â€“ etc.). Correct German/Portuguese text without these runs is untouched.
-    s = s.replace(/(?:Ã[\u0080-\u00BF]|Â[\u0080-\u00BF]|â€[\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u02C6\u02DC\u2013\u2014\u2018\u2019\u201A\u201C\u201D\u201E\u2020\u2021\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]+)+/g, (m) => {
-        try { const fixed = Buffer.from(m, 'latin1').toString('utf8'); return fixed.includes('\uFFFD') ? m : fixed; } catch { return m; }
-    });
-    // A lone Ã/Â at the end is a mangled entity, not a letter: Argh."Â" on an Arbeitnow title.
-    s = s.replace(/\s*[ÂÃ]\s*$/u, '').replace(/\s{2,}/g, ' ');
-    return s;
+    const s = String(value == null ? '' : value);
+    return s
+        .replace(/(?:Ã[\u0080-\u00BF]|Â[\u0080-\u00BF]|â€[\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u02C6\u02DC\u2013\u2014\u2018\u2019\u201A\u201C\u201D\u201E\u2020\u2021\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]+)+/gu, repairRun)
+        .replace(/\s+Â\s*$/u, '')
+        .replace(/\s{2,}/g, ' ');
 }
 
 function decode(text) {

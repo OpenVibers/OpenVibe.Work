@@ -157,7 +157,7 @@ function toRow(raw, { sourceId, fetchedAt, idOf }) {
         company: repairText(String(raw.company)),
         location: raw.location ? repairText(raw.location) : null,
         remote: !!raw.remote,
-        tags: tags.join(', '),
+        tags: tags.map(repairText).join(', '),
         job_type: raw.job_type ? repairText(raw.job_type) : null,
         salary: raw.salary ? repairText(raw.salary) : null,
         excerpt: excerpt(raw.description_html).slice(0, 400),
