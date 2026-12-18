@@ -25,25 +25,34 @@ const companies = require('../server/jobs/companies');
         // Two spellings of one company and one with accents, added beside what the stand-in boards gave.
         const now = new Date().toISOString();
         const add = (id, company, title) => s.db.query(`INSERT INTO work_listings (id, source, source_id, url, title, company, location, remote, tags, job_type, salary, excerpt, search_text, posted_at, sort_at, fetched_at, first_seen_at, last_seen_at, expired)
-            VALUES ($1, 'remotive', $1, 'https://remotive.com/x', $2, $3, 'Berlin, Germany', true, '', null, null, 'x', lower($2), $4, $4, $4, $4, $4, false)`, [id, title, company, now]);
+            VALUES ($1, 'remotive', $1, 'https://remotive.com/x', $2, $3, 'Berlin, Germany', true, '', null, null, 'x', lower($2 || ' ' || $3), $4, $4, $4, $4, $4, false)`, [id, title, company, now]);
         await add('job_00000000000000000000000001', 'ACME Widgets', 'Widget Engineer');
         await add('job_00000000000000000000000002', 'Acme Widgets', 'Widget Tester');
         await add('job_00000000000000000000000003', 'acme widgets', 'Widget Lead');
         await add('job_00000000000000000000000004', 'Müller & Söhne GmbH', 'Schreiner');
 
+        await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed Engineer');
         await check('feed alias is visible and searchable but location and watch links use the board name', async () => {
-            await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed Engineer');
             const path = '/companies/canonical-managed-posts';
             for (const q of ['Job-board feed', 'Canonical_Managed_Posts']) {
                 const directory = await t.get('/companies?q=' + encodeURIComponent(q));
                 assert.ok(directory.text.includes('href="' + path + '"><b>Job-board feed</b>'));
             }
             const page = await t.get(path);
-            assert.ok(page.text.includes('<h1>Jobs at Job-board feed</h1>'));
-            assert.ok(page.text.includes('/jobs?q=Canonical_Managed_Posts&amp;location='));
+            assert.strictEqual(page.status, 200);
+            assert.ok(page.text.includes('<h1>Jobs at Job-board feed</h1>') && page.text.includes('Feed Engineer at Job-board feed'));
+            assert.match(page.text, /job-board feed, not a company page/);
+            const location = page.text.match(/href="(\/jobs\?q=Canonical_Managed_Posts&amp;location=[^"]+)"/);
+            assert.ok(location, 'location filter uses the board spelling');
+            const listings = await t.get(location[1].replace(/&amp;/g, '&'));
+            assert.strictEqual(listings.status, 200);
+            assert.match(listings.text, /Feed Engineer/);
             const href = page.text.match(/href="([^"]+)">Get alerts for Job-board feed</)[1];
-            const feed = new URL(href.replace(/&amp;/g, '&')).searchParams.get('url');
-            assert.strictEqual(new URL(feed).searchParams.get('q').toLowerCase(), 'canonical_managed_posts');
+            const feed = new URL(new URL(href.replace(/&amp;/g, '&')).searchParams.get('url'));
+            assert.strictEqual(feed.searchParams.get('q'), 'canonical_managed_posts');
+            const atom = await t.get(feed.pathname + feed.search);
+            assert.strictEqual(atom.status, 200);
+            assert.match(atom.text, /Feed Engineer/);
         });
 
         await check('SQL and JS agree on every slug in the table', async () => {
@@ -54,6 +63,27 @@ const companies = require('../server/jobs/companies');
         await check('the company slug is indexed (0008): a page does not fold every listing', async () => {
             const [row] = await s.db.many("SELECT to_regclass('work_listings_company_slug') AS idx");
             assert.strictEqual(String(row.idx), 'work_listings_company_slug');
+        });
+
+        await check('the companies index names the job-board feed and warns that it is not a company page', async () => {
+            const page = await t.get('/companies?q=Canonical_Managed_Posts');
+            assert.match(page.text, /notice warn/);
+            assert.match(page.text, /job-board feed, not a company page/);
+            assert.match(page.text, /<b>Job-board feed<\/b>/);
+            assert.doesNotMatch(page.text, /<b>Canonical_Managed_Posts<\/b>/);
+            const feedSearch = await t.get('/companies?q=Job-board%20feed');
+            assert.match(feedSearch.text, /<b>Job-board feed<\/b>/);
+            const allCompanies = await companies.list(s);
+            const companyCount = allCompanies.filter((c) => c.company !== 'Canonical_Managed_Posts').length;
+            assert.ok(page.text.includes(`${companyCount} companies have open listings`), 'feed is not counted as a company');
+            assert.doesNotMatch(page.text, /"name":"Job-board feed"/, 'feed is not in the JSON-LD company list');
+            const bare = await t.get('/companies');
+            const blocks = [...bare.text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+            const list = blocks.find((b) => b['@type'] === 'ItemList');
+            assert.ok(list, 'the companies page has an ItemList');
+            const names = list.itemListElement.map((x) => x.name);
+            assert.ok(names.includes('ACME Widgets'), 'the ItemList names a real company');
+            assert.ok(!names.includes('Job-board feed'), 'the ItemList does not count the feed as a company');
         });
 
         await check('the index: every company by openings, one entry per slug, the most common spelling; found by name', async () => {

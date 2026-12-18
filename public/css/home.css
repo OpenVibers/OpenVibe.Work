@@ -122,3 +122,6 @@ html[data-ov-motion=off] .home-cards a:hover{transform: none}
 @keyframes wkSceneRing { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent, #3b82f6) 70%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
 /* A transformed card paints above a plain one whatever the order in the page: the front card says it is in front. */
 .wk-scene-card.is-front { position: relative; z-index: 2; }
+
+/* Task 82 (12-16): six home counters at tablet portrait sit as two rows of three (#1049, #1858). */
+@media (min-width: 601px) and (max-width: 1024px) { .home-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

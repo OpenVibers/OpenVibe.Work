@@ -1,4 +1,5 @@
 'use strict';
+const { repairText } = require('../jobs/text');
 
 const companyLabel = (name) => (name === 'Canonical_Managed_Posts' ? 'Job-board feed' : name);
 
@@ -147,6 +148,8 @@ ${facets.type.map((t) => link({ type: t.type }, t.label, filters.type === t.type
     function sourceScene(rows, sourceOf) {
         const tile = (row, cls) => {
             const l = listing.meta(row);
+        for (const k of ['title', 'company', 'location', 'job_type', 'salary', 'excerpt']) if (l[k]) l[k] = repairText(l[k]);
+        if (l.tags) l.tags = l.tags.map(repairText);
             const src = sourceOf(row) || {};
             return html`<a class="wk-scene-card ${cls}" href="/jobs/${l.id}"${cls === 'is-front' ? '' : raw(' tabindex="-1" aria-hidden="true"')}>
 <span class="wk-scene-src"><i aria-hidden="true"></i>From ${src.name || 'a public board'}</span>
@@ -460,18 +463,20 @@ ${fromSearch ? '' : html`<p class="muted small">Say what to watch for, or <a hre
         const all = await companies.list(s);
         const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
         const shown = (q ? all.filter((c) => c.company.toLowerCase().includes(q.toLowerCase()) || companyLabel(c.company).toLowerCase().includes(q.toLowerCase()) || c.slug.includes(companies.slugOf(q))) : all).slice(0, 300);
+        const companyCount = all.filter((c) => c.company !== 'Canonical_Managed_Posts').length;
         const base = String(config.baseUrl).replace(/\/+$/, '');
         page(req, res, {
             index: !q, cache: signedIn(req) ? null : PUBLIC_CACHE,
             title: q ? `Companies matching “${q}”` : 'Companies hiring',
-            description: `${n(all.length)} companies with open listings on OpenVibe.Work, most openings first, each with its jobs, where they are and which boards list them.`,
+            description: `${n(companyCount)} companies with open listings on OpenVibe.Work, most openings first, each with its jobs, where they are and which boards list them.`,
             crumbs: [{ label: 'Companies' }], styles: [showcase.STYLESHEET], localStyles: ['css/home.css'],
-            jsonLd: q ? [] : [seo.jsonLd.itemList('Companies hiring on OpenVibe.Work', shown.slice(0, 50).map((c) => ({ name: companyLabel(c.company), url: `${base}/companies/${c.slug}` })), { url: `${base}/companies` })],
+            jsonLd: q ? [] : [seo.jsonLd.itemList('Companies hiring on OpenVibe.Work', shown.filter((c) => c.company !== 'Canonical_Managed_Posts').slice(0, 50).map((c) => ({ name: companyLabel(c.company), url: `${base}/companies/${c.slug}` })), { url: `${base}/companies` })],
             body: html`<h1>Companies hiring</h1>
-<p class="lede">${n(all.length)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
+<p class="lede">${n(companyCount)} companies have open listings on the boards OpenVibe.Work reads, most openings first.</p>
+${all.some((c) => c.company === 'Canonical_Managed_Posts') ? notice('Some listings come from a job-board feed, not a company page. They are grouped under “Job-board feed”.', 'warn') : ''}
 <form class="job-search is-one" method="get" action="/companies" role="search"><label class="sr-only" for="cq">Company</label><input id="cq" name="q" type="search" value="${q}" maxlength="80" placeholder="A company's name" data-ov-trending="off"><button class="sc-btn" type="submit">Find</button>${q ? html` <a href="/companies">All companies</a>` : ''}</form>
 ${shown.length ? html`<ul class="home-cards">${shown.map((c) => html`<li><a href="/companies/${c.slug}"><b>${companyLabel(c.company)}</b><span>${n(c.count)} open listing${c.count === 1 ? '' : 's'}${c.remote ? html`, ${n(c.remote)} remote` : ''}</span></a></li>`)}</ul>`
-        : notice(q ? 'No company with open listings matches that name.' : 'No open listings yet.', 'warn')}
+        : notice(q ? `No company with open listings matches “${q}”.` : 'No open listings yet.', 'info')}
 ${!q && all.length > shown.length ? html`<p class="muted small">The ${n(shown.length)} with the most openings. Find any other by name above.</p>` : ''}`,
         });
     });
@@ -500,7 +505,7 @@ ${c.places.length ? html`<p class="small">Where: ${c.places.map((p, i) => html`$
 <p class="job-alert"><a class="sc-btn" href="${alertHref(store.filtersOf({ q: c.company }))}">Get alerts for ${label}</a></p>
 ${listing.listingList(rows, { sourceOf, empty: 'No open listings.' })}
 ${c.count > c.rows.length ? html`<p><a class="sc-btn" href="/jobs?${new URLSearchParams({ q: c.company })}">All ${n(c.count)} in the search</a></p>` : ''}
-<p class="muted small">The company's name as the boards write it. Read each full listing on its board: every entry links back to it.</p>`,
+<p class="muted small">${label === c.company ? "The company's name as the boards write it." : 'These listings come from a job-board feed, not a company page.'} Read each full listing on its board: every entry links back to it.</p>`,
         });
     });
 
@@ -765,9 +770,10 @@ ${addForm()}`,
 <p>Every listing here comes from one of these boards, read through its public API. We keep the board's own id and URL for each listing, show a short excerpt, and link to the original on every page that shows it. Nothing is republished, and no board is read more often than its terms allow.</p>
 ${sources.SOURCES.map((src) => {
                 const f = fetches.get(src.id);
+                const okAt = f && (f.last_ok_at || (f.ok ? f.started_at : null));
                 return html`<section class="source-block" id="${src.id}" aria-labelledby="h-${src.id}">
 <h2 id="h-${src.id}"><a href="${src.homepage}" rel="noopener">${src.name}</a></h2>
-<p class="muted small">${(counts.get(src.id) || {}).count || 0} live listing(s) from this board right now.</p>
+<p class="source-latest">Latest successful refresh: ${okAt ? time(okAt) : 'not recorded'}${f && !f.ok && f.started_at ? html` — the last attempt at ${time(f.started_at)} failed` : ''} · ${(counts.get(src.id) || {}).count || 0} live listing(s) · <a href="${src.homepage}" rel="noopener">Open ${src.name}</a></p>
 <h3>Its terms, as applied here</h3>
 <p>${src.terms}</p>
 <p class="source-attribution">Every listing from this board is shown as: <strong>${src.attribution}</strong>, linked back to the original. On this site that means:</p>

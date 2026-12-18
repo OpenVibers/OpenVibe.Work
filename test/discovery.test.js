@@ -58,6 +58,18 @@ const PRIVATE = ['/auth/', '/api/'];
             for (const p of ['/auth/']) assert.ok(!r.text.includes(`https://openvibe.work${p}`), `private path in llms.txt: ${p}`);
         });
 
+        await check('MCP discovery points at Connect\'s authoritative streamable-HTTP endpoint', async () => {
+            const json = await t.get('/.well-known/mcp.json');
+            assert.strictEqual(json.status, 200);
+            const doc = JSON.parse(json.text);
+            assert.strictEqual(doc.mcpServers.openvibe.url, 'https://connect.openvibe.network/mcp');
+            assert.strictEqual(doc.mcpServers.openvibe.transport, 'streamable-http');
+            const md = await t.get('/.well-known/mcp.md');
+            assert.strictEqual(md.status, 200);
+            assert.match(String(md.headers.get('content-type')), /^text\/markdown/);
+            assert.ok(md.text.includes('https://connect.openvibe.network/mcp'));
+        });
+
         await check('llms-full.txt: 200 text/plain, the site title, and every page the sitemap lists that is the site\'s own', async () => {
             const r = await t.get('/llms-full.txt');
             assert.strictEqual(r.status, 200);
