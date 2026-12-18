@@ -25,11 +25,35 @@ const companies = require('../server/jobs/companies');
         // Two spellings of one company and one with accents, added beside what the stand-in boards gave.
         const now = new Date().toISOString();
         const add = (id, company, title) => s.db.query(`INSERT INTO work_listings (id, source, source_id, url, title, company, location, remote, tags, job_type, salary, excerpt, search_text, posted_at, sort_at, fetched_at, first_seen_at, last_seen_at, expired)
-            VALUES ($1, 'remotive', $1, 'https://remotive.com/x', $2, $3, 'Berlin, Germany', true, '', null, null, 'x', lower($2), $4, $4, $4, $4, $4, false)`, [id, title, company, now]);
+            VALUES ($1, 'remotive', $1, 'https://remotive.com/x', $2, $3, 'Berlin, Germany', true, '', null, null, 'x', lower($2 || ' ' || $3), $4, $4, $4, $4, $4, false)`, [id, title, company, now]);
         await add('job_00000000000000000000000001', 'ACME Widgets', 'Widget Engineer');
         await add('job_00000000000000000000000002', 'Acme Widgets', 'Widget Tester');
         await add('job_00000000000000000000000003', 'acme widgets', 'Widget Lead');
         await add('job_00000000000000000000000004', 'Müller & Söhne GmbH', 'Schreiner');
+
+        await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed Engineer');
+        await check('feed alias is visible and searchable but location and watch links use the board name', async () => {
+            const path = '/companies/canonical-managed-posts';
+            for (const q of ['Job-board feed', 'Canonical_Managed_Posts']) {
+                const directory = await t.get('/companies?q=' + encodeURIComponent(q));
+                assert.ok(directory.text.includes('href="' + path + '"><b>Job-board feed</b>'));
+            }
+            const page = await t.get(path);
+            assert.strictEqual(page.status, 200);
+            assert.ok(page.text.includes('<h1>Jobs at Job-board feed</h1>') && page.text.includes('Feed Engineer at Job-board feed'));
+            assert.match(page.text, /job-board feed, not a company page/);
+            const location = page.text.match(/href="(\/jobs\?q=Canonical_Managed_Posts&amp;location=[^"]+)"/);
+            assert.ok(location, 'location filter uses the board spelling');
+            const listings = await t.get(location[1].replace(/&amp;/g, '&'));
+            assert.strictEqual(listings.status, 200);
+            assert.match(listings.text, /Feed Engineer/);
+            const href = page.text.match(/href="([^"]+)">Get alerts for Job-board feed</)[1];
+            const feed = new URL(new URL(href.replace(/&amp;/g, '&')).searchParams.get('url'));
+            assert.strictEqual(feed.searchParams.get('q'), 'canonical_managed_posts');
+            const atom = await t.get(feed.pathname + feed.search);
+            assert.strictEqual(atom.status, 200);
+            assert.match(atom.text, /Feed Engineer/);
+        });
 
         await check('SQL and JS agree on every slug in the table', async () => {
             const rows = await s.db.many(`SELECT company, ${companies.SLUG_SQL} AS slug FROM work_listings`, [companies.FROM, companies.TO]);
@@ -41,7 +65,6 @@ const companies = require('../server/jobs/companies');
             assert.strictEqual(String(row.idx), 'work_listings_company_slug');
         });
 
-        await add('job_00000000000000000000000005', 'Canonical_Managed_Posts', 'Feed listing');
         await check('the companies index names the job-board feed and warns that it is not a company page', async () => {
             const page = await t.get('/companies?q=Canonical_Managed_Posts');
             assert.match(page.text, /notice warn/);
