@@ -73,7 +73,13 @@ const check = async (name, fn) => {
             assert.strictEqual(metaOf(r.text, 'description'), SHARED, 'home meta description is the shared summary');
             assert.strictEqual(metaOf(r.text, 'og:description'), SHARED, 'home og:description is the shared summary');
             assert.strictEqual(metaOf(r.text, 'twitter:description'), SHARED, 'home twitter:description is the shared summary');
-            assert.ok(r.text.includes(SHARED), 'home JSON-LD carries the shared summary');
+            const blocks = [...r.text.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
+            const nodes = blocks.flatMap((b) => (b['@graph'] || [b]));
+            for (const type of ['WebSite', 'WebPage', 'WebApplication']) {
+                const node = nodes.find((b) => b['@type'] === type);
+                if (type !== 'WebApplication') assert.ok(node, `${type} JSON-LD node present`);
+                if (node) assert.strictEqual(node.description, SHARED, `${type} JSON-LD description is the shared summary`);
+            }
         } finally { await t.close(); }
     });
 
