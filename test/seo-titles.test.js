@@ -77,7 +77,7 @@ const check = async (name, fn) => {
             const nodes = blocks.flatMap((b) => (b['@graph'] || [b]));
             for (const type of ['WebSite', 'WebPage', 'WebApplication']) {
                 const node = nodes.find((b) => b['@type'] === type);
-                if (type !== 'WebApplication') assert.ok(node, `${type} JSON-LD node present`);
+                assert.ok(node, `${type} JSON-LD node present`);
                 if (node) assert.strictEqual(node.description, SHARED, `${type} JSON-LD description is the shared summary`);
             }
         } finally { await t.close(); }
