@@ -834,6 +834,31 @@ ${raw(showcase.code({ title: 'Search, then read one', samples: [{ label: 'bash',
         body: raw(frame.updatesBody({ service: 'work', siteName: SITE_NAME }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`),
     }));
 
+    // ── Glossary (plan-link-graph-1218 piece 7) ─────────────
+    // The network term registry rendered as this site's glossary page; the client caches by TTL and
+    // serves its last good entry on a failed refresh; with nothing cached a registry outage is a 503.
+    const glossary = require('../glossary');
+    const terms = glossary.createGlossaryClient({ networkUrl: config.networkUrl });
+    r.get('/glossary', async (req, res) => {
+        let data;
+        try { data = await terms.list(); }
+        catch {
+            return page(req, res, {
+                title: 'Glossary unavailable',
+                body: html`<h1>Glossary unavailable</h1><p>The network term registry could not be read just now. Please try again in a few minutes.</p>`,
+            }, 503);
+        }
+        const jsonLd = [seo.jsonLd.itemList('OpenVibe glossary', data.terms.slice(0, 50).map((term) => ({ name: term.label, url: term.url })), { url: `${config.baseUrl.replace(/\/+$/, '')}/glossary` })];
+        return page(req, res, {
+            index: true, cache: PUBLIC_CACHE,
+            title: 'Glossary',
+            description: 'Every term OpenVibe links to, from the network registry, each linking to its best page.',
+            crumbs: [{ label: 'Home', href: '/' }, { label: 'Glossary' }],
+            jsonLd,
+            body: raw(glossary.glossaryPage(data)),
+        });
+    });
+
     // ── Discovery: robots.txt, sitemap.xml, llms.txt, llms-full.txt ──
     r.use(createDiscoveryRoutes(ctx));
     return r;
