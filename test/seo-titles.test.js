@@ -64,6 +64,19 @@ const check = async (name, fn) => {
         } finally { server.close(); }
     });
 
+    await check('the served homepage carries the shared summary in meta, OG, X and JSON-LD', async () => {
+        const { boot } = require('./helpers/boot');
+        const t = await boot();
+        try {
+            const r = await t.get('/');
+            assert.strictEqual(r.status, 200, 'home answers');
+            assert.strictEqual(metaOf(r.text, 'description'), SHARED, 'home meta description is the shared summary');
+            assert.strictEqual(metaOf(r.text, 'og:description'), SHARED, 'home og:description is the shared summary');
+            assert.strictEqual(metaOf(r.text, 'twitter:description'), SHARED, 'home twitter:description is the shared summary');
+            assert.ok(r.text.includes(SHARED), 'home JSON-LD carries the shared summary');
+        } finally { await t.close(); }
+    });
+
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
     console.log('\nall passed');
 })().catch((e) => { console.error(e); process.exit(1); });
