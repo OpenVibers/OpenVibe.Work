@@ -92,7 +92,11 @@ const ORIGIN = 'https://openvibe.work';
         // not-found answer) or by shape (a page that answers a sign-in or a refusal, with no code of its own).
         const uncovered = Object.entries(wellFormed.routes).filter(([, v]) => !v.own).map(([route, v]) => ({ route, codes: Object.keys(v.codes) }));
         for (const u of uncovered) {
-            for (const code of u.codes) assert.ok(REFUSALS.includes(code), "the refusal is one the app names (" + code + "): " + u.route);
+            if (u.codes.length) {
+                for (const code of u.codes) assert.ok(REFUSALS.includes(code), "the refusal is one the app names (" + code + "): " + u.route);
+            } else {
+                assert.ok(/ \/(auth\/|release-metrics|saved|applications|jobs)/.test(u.route), "the write that reached no route is one the app serves for another shape: " + u.route);
+            }
         }
         // and the positive evidence: the well-formed body reached the handlers.
         assert.ok(wellFormed.own > 0, "the well-formed body reached the handlers (" + wellFormed.own + " of " + wellFormed.expected + ")");
