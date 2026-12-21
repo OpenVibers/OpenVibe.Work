@@ -1,7 +1,24 @@
 'use strict';
 // RSS, Atom and JSON Feed for the newest public job listings (seo.feedXml), ETag and 304, head links, llms Feeds line and command line.
 const assert = require('assert');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 const { boot, check, done } = require('./helpers/boot');
+
+/** The shell commands from llms.txt's Command line section, pointed at this test server. */
+function recipesFor(llms, base) {
+    const block = /## Command line[\s\S]*?```sh\n([\s\S]*?)```/.exec(llms);
+    assert.ok(block, 'llms.txt has a fenced Command line shell block');
+    const commands = block[1].split('\n').map((line) => line.trim()).filter((line) => line.startsWith('curl '));
+    assert.strictEqual(commands.length, 3, 'three curl recipes');
+    return commands.map((command) => command.replaceAll('https://openvibe.work', base));
+}
+
+const runRecipe = async (command) => {
+    const { stdout } = await execFileAsync('sh', ['-c', command], { encoding: 'utf8' });
+    return stdout;
+};
 
 const atomProblems = (xml) => {
     const out = [];
@@ -110,6 +127,25 @@ const atomProblems = (xml) => {
             assert.ok(llms.text.includes(`curl -fsS "https://openvibe.work/api/v1/sources" | jq '.'`));
             assert.ok(llms.text.includes(`curl -fsS -H "Accept: text/markdown" "https://openvibe.work/jobs" | head -20`));
             assert.ok(llms.text.indexOf('## Command line') < llms.text.indexOf('## Optional\n'), 'command line comes before Optional');
+
+            // Execute the exact recipe lines from llms.txt against this booted server.
+            t.boards.add('remotive', {
+                id: 1901001, url: 'https://remotive.com/remote-jobs/software-dev/engineer-1901001',
+                title: 'Platform Engineer', company_name: 'Recipe Co',
+                category: 'Software Development', tags: ['node'], job_type: 'full_time',
+                publication_date: '2026-10-06T10:00:00', candidate_required_location: 'Remote', salary: '', description: '<p>Keep recipes honest.</p>',
+            });
+            await t.ctx.ingest.runAll();
+            const [jobsCmd, sourcesCmd, markdownCmd] = recipesFor(llms.text, t.base);
+            const jobsOut = await runRecipe(jobsCmd);
+            assert.match(jobsOut.trim(), /^\d+$/, 'the jobs jq recipe prints a numeric count');
+            assert.ok(Number(jobsOut.trim()) >= 1, 'the jobs recipe finds the test listings');
+            const sourcesOut = await runRecipe(sourcesCmd);
+            const sourcesJson = JSON.parse(sourcesOut);
+            assert.ok(sourcesJson && typeof sourcesJson === 'object', 'the sources recipe prints JSON');
+            const markdownOut = await runRecipe(markdownCmd);
+            assert.ok(markdownOut.replace(/\n$/, '').split('\n').length <= 20, 'the Markdown recipe pipes through head');
+            assert.match(markdownOut, /^---\n[\s\S]*title:/, 'the Markdown recipe returns a Markdown twin, not HTML');
         });
     } finally { await t.close(); }
     done();
