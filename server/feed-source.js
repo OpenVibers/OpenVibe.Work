@@ -15,8 +15,9 @@
  * `work_feed_publications` table (listing id only, never content). A later response includes
  * `withdrawn: [{ type: 'job', id }]` for each previously-served listing that is no longer live (expired, removed or
  * past its deadline), covering the oldest/newest edge, the last item, an empty feed, rows beyond the page limit and
- * ETag/304 refreshes. If a previously-withdrawn listing becomes live again while outside the current page, it is
- * returned in `restored: [item]` with its original publication timestamp so Network can restore its card in place.
+ * ETag/304 refreshes. If a previously-withdrawn listing becomes live again, its durable receipt is kept across every
+ * reader and write retry, and it is returned in `restored: [item]` with its original publication timestamp whenever
+ * it is outside the current page so Network can restore its card in place.
  * Withdrawal always wins over items/restored before serialization and the ETag, so a racing state change can never
  * leave the same listing in both lists.
  */
@@ -49,16 +50,9 @@ const WITHDRAWN_SQL = `WITH dead AS (
     WHERE p.source_id = d.source_id AND p.withdrawn = false
 )
 SELECT source_id FROM dead ORDER BY source_id ASC`;
-// Only the top 50 (Network's page) may clear a restoration receipt: a wider reader must not consume a restoration
-// that sits below the first 50. A still-live restored item below that page remains in `restored` until it enters it.
-const CLEAR_WITHDRAWN_SQL = `UPDATE work_feed_publications p
-    SET withdrawn = false
-    FROM unnest($1::text[]) AS served(source_id)
-    WHERE p.source_id = served.source_id AND p.withdrawn = true
-      AND EXISTS (
-        SELECT 1 FROM work_listings l
-        WHERE l.id = p.source_id AND l.expired = false
-      )`;
+// A restoration receipt is never cleared by a GET: Network may fail its write/rollback after this response, and a
+// later opening can move a formerly-served row below the page. While the listing stays live, `withdrawn=true`
+// keeps it available in `restored` whenever it is outside the page; expiry marks the same row withdrawn again.
 const RESTORED_SQL = `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
            l.posted_at, l.first_seen_at
     FROM work_feed_publications p
@@ -152,10 +146,6 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
                  SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
                 [items.map((it) => it.id)],
             );
-            // A restored row that is back inside Network's first 50 is served from `items` and cleared from
-            // `withdrawn`; wider pages do not clear receipts for rows below that page.
-            const canonical = items.slice(0, DEFAULT_LIMIT).map((it) => it.id);
-            await s.db.query(CLEAR_WITHDRAWN_SQL, [canonical]);
         }
         const served = new Set(items.map((it) => `${it.type}:${it.id}`));
         const restoredRows = await s.db.many(RESTORED_SQL);

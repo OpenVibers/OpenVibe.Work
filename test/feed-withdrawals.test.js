@@ -135,8 +135,9 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             const restoredTag = restoredResponse.headers.get('etag');
             assert.strictEqual((await feed(1, { 'If-None-Match': restoredTag })).status, 304, 'the restored response is stable behind ETag/304');
 
-            // Widening the page serves the restored row inside items (original position) and clears restored; narrowing
-            // again keeps the still-active history without withdrawing or re-announcing it.
+            // Widening the page serves the restored row inside items (original position) without clearing its durable
+            // receipt; narrowing again keeps the still-active history and offers the restoration again, so a failed
+            // Network write or another reader cannot lose it.
             r = await feed(50);
             assert.strictEqual(r.status, 200, r.text);
             assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest, middle, oldest]);
@@ -146,7 +147,8 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.strictEqual(r.status, 200, r.text);
             assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest]);
             assert.deepStrictEqual(r.json().withdrawn, [], 'still-active history outside the page is never withdrawn');
-            assert.deepStrictEqual(r.json().restored, [], 'already-served active history is not announced as restored again');
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [middle], 'a wider GET does not consume a restoration receipt');
+            assert.strictEqual(r.json().restored[0].at, '2026-12-02T10:00:00.000Z', 'repeat restoration keeps the original timestamp');
         });
 
         await check('legacy listings never served by the feed are withdrawn and restored explicitly', async () => {
@@ -231,15 +233,42 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             receipt = await db.maybe('SELECT withdrawn FROM work_feed_publications WHERE source_id = $1', [oldest.id]);
             assert.strictEqual(receipt.withdrawn, true, 'restoration stays pending while outside the first 50');
 
-            // Once the restored row rises into Network's first 50 it is served in items and the receipt clears.
+            // Once the restored row rises into Network's first 50 it is served in items without clearing its receipt;
+            // if one new opening pushes it to rank 51, the next 50/100 polls still restore it at its original time.
             await db.query('UPDATE work_listings SET expired = true WHERE id = ANY($1::text[])', [[rows[50].id, rows[51].id]]);
             r = await feed(50);
             assert.strictEqual(r.status, 200, r.text);
             assert.ok(r.json().items.some((i) => i.id === oldest.id), 'the restored row is now inside the first 50');
-            assert.deepStrictEqual(r.json().restored, [], 'a row served inside the first 50 no longer needs restoring');
+            assert.strictEqual(r.json().items.findIndex((i) => i.id === oldest.id), 49, 'the row is at rank 50');
+            assert.deepStrictEqual(r.json().restored, [], 'a row served inside the page is not duplicated in restored');
             receipt = await db.maybe('SELECT withdrawn FROM work_feed_publications WHERE source_id = $1', [oldest.id]);
-            assert.strictEqual(receipt.withdrawn, false, 'the restoration receipt clears only after canonical page service');
+            assert.strictEqual(receipt.withdrawn, true, 'serving inside the page keeps the restoration receipt');
             assert.ok(r.json().items.some((i) => i.id === rows[1].id), 'still-active history outside the page stays untouched');
+
+            const opening = await add(53, 'New opening role', '2026-12-10T10:00:00.000Z');
+            r = await feed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.strictEqual(r.json().items[0].id, opening);
+            assert.ok(!r.json().items.some((i) => i.id === oldest.id), 'the new opening moves the restored row to rank 51');
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id], 'rank 51 still receives the durable restoration');
+            assert.strictEqual(r.json().restored[0].at, oldest.at, 'rank 51 restoration keeps the original timestamp');
+            const rankTag = r.headers.get('etag');
+            assert.strictEqual((await feed(50, { 'If-None-Match': rankTag })).status, 304, 'the rank 51 restored response is stable behind 304');
+            r = await feed(100);
+            assert.ok(r.json().items.some((i) => i.id === oldest.id), 'a 100-item walk includes the restored row in items');
+            assert.deepStrictEqual(r.json().restored, [], 'a 100-item walk does not duplicate a served row in restored');
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id], 'the receipt survives the 100-item GET too');
+            receipt = await db.maybe('SELECT withdrawn FROM work_feed_publications WHERE source_id = $1', [oldest.id]);
+            assert.strictEqual(receipt.withdrawn, true, 'no GET clears a restoration receipt before Network commits');
+            await db.query('UPDATE work_listings SET expired = true WHERE id = $1', [oldest.id]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().withdrawn.map((i) => i.id).sort(), [rows[50].id, rows[51].id, oldest.id].sort(), 'expiry after a restoration withdraws it again');
+            assert.deepStrictEqual(r.json().restored, []);
+            await db.query('UPDATE work_listings SET expired = false WHERE id = $1', [oldest.id]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id], 'reappearance restores at the original timestamp again');
+            assert.strictEqual(r.json().restored[0].at, oldest.at);
         });
 
         await check('a removed listing is withdrawn and a failing store answers 503 without dropping tracked rows', async () => {
