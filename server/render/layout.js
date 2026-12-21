@@ -89,10 +89,11 @@ function renderPage(o) {
     return shell.page({
         name: SITE_NAME,
         lang: 'en',
-        title: o.title || `${SITE_NAME}: ${TAGLINE}`,
+        title: o.title || `${TAGLINE.replace(/\.$/, '')} · ${SITE_NAME}`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || `${SITE_NAME} — ${TAGLINE}`,
+        // The one shared home summary (discovery DESCRIPTION, pinned by test).
+        description: o.description || 'OpenVibe.Work — Find work on open job boards. Every listing names its source; searchable and free to read, no account needed.',
         canonical,
         // A public page names its Markdown twin (openvibe-shared/agent-layer).
         agentLayer: hasTwin,
