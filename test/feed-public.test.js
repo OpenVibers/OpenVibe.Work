@@ -20,10 +20,12 @@ const HOSTILE_SOURCE_ID = '1900999';
             const r = await t.get(FEED_PATH);
             assert.strictEqual(r.status, 200, r.text);
             const body = r.json();
-            assert.deepStrictEqual(Object.keys(body).sort(), ['generated_at', 'items', 'site', 'site_name']);
+            assert.deepStrictEqual(Object.keys(body).sort(), ['generated_at', 'items', 'restored', 'site', 'site_name', 'withdrawn']);
             assert.strictEqual(body.site, 'work');
             assert.strictEqual(body.site_name, 'Work');
             assert.deepStrictEqual(body.items, []);
+            assert.deepStrictEqual(body.withdrawn, []);
+            assert.deepStrictEqual(body.restored, []);
             assert.ok(Number.isFinite(Date.parse(body.generated_at)), 'generated_at is an instant');
             assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
             assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=60');
@@ -68,9 +70,11 @@ const HOSTILE_SOURCE_ID = '1900999';
             const r = await t.get(`${FEED_PATH}?limit=100`);
             assert.strictEqual(r.status, 200, r.text);
             const body = r.json();
-            assert.deepStrictEqual(Object.keys(body).sort(), ['generated_at', 'items', 'site', 'site_name']);
+            assert.deepStrictEqual(Object.keys(body).sort(), ['generated_at', 'items', 'restored', 'site', 'site_name', 'withdrawn']);
             assert.strictEqual(body.site, 'work');
             assert.strictEqual(body.site_name, 'Work');
+            assert.deepStrictEqual(body.withdrawn, []);
+            assert.deepStrictEqual(body.restored, []);
             assert.match(body.generated_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
             assert.strictEqual(body.items.length, 5, 'the three fixtures, the hostile listing and the newest; not the expired one');
             const jobs = (await t.get('/api/v1/jobs?limit=100')).json().jobs;
@@ -119,7 +123,7 @@ const HOSTILE_SOURCE_ID = '1900999';
                 return r.json();
             };
             const two = await bodyOf('?limit=2');
-            assert.deepStrictEqual(Object.keys(two).sort(), ['generated_at', 'items', 'site', 'site_name']);
+            assert.deepStrictEqual(Object.keys(two).sort(), ['generated_at', 'items', 'restored', 'site', 'site_name', 'withdrawn']);
             assert.deepStrictEqual(two.items.map((i) => i.id), feedIds.slice(0, 2));
             assert.deepStrictEqual((await bodyOf('?limit=0')).items.map((i) => i.id), feedIds.slice(0, 1));
             assert.deepStrictEqual((await bodyOf('?limit=-5')).items.map((i) => i.id), feedIds.slice(0, 1));
@@ -176,7 +180,7 @@ const HOSTILE_SOURCE_ID = '1900999';
         await check('a failing store answers 503 feed.unavailable instead of crashing', async () => {
             // Break the list read itself rather than renaming the table: hosted Postgres runs tests as a role that
             // does not own work_listings, so DDL fails before the route is reached. The handler must turn a store
-            // rejection into the shared feed-source 503.
+            // rejection into the feed handler's 503 contract.
             const many = t.ctx.s.db.many;
             t.ctx.s.db.many = async () => { throw new Error('feed store unavailable'); };
             try {

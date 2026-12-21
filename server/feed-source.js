@@ -9,7 +9,19 @@
  * the title and a short plain-text line (company, place, workplace, type, pay and the stored excerpt). A listing with
  * no usable posted_at/first_seen_at is left out so the shared normaliseItem never receives an invalid time. No actor,
  * no source rows, no saved searches or applications, no personal data.
+ *
+ * Withdrawals and restoration: a non-expired listing that drops out of the page limit is active history and stays in
+ * the feed untouched; it is never withdrawn. Every item actually served is recorded in the internal
+ * `work_feed_publications` table (listing id only, never content). A later response includes
+ * `withdrawn: [{ type: 'job', id }]` for each previously-served listing that is no longer live (expired, removed or
+ * past its deadline), covering the oldest/newest edge, the last item, an empty feed, rows beyond the page limit and
+ * ETag/304 refreshes. If a previously-withdrawn listing becomes live again while outside the current page, it is
+ * returned in `restored: [item]` with its original publication timestamp so Network can restore its card in place.
+ * Withdrawal always wins over items/restored before serialization and the ETag, so a racing state change can never
+ * leave the same listing in both lists.
  */
+const crypto = require('crypto');
+const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
 const store = require('./jobs/store');
 const listing = require('./render/listing');
 const { stripHtml } = require('./jobs/text');
@@ -19,6 +31,31 @@ const SITE_NAME = 'Work';
 const ORIGIN = 'https://openvibe.work';
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
+const TYPE = 'job';
+const ID_RE = /^[A-Za-z0-9._:~-]{1,160}$/;
+
+const MARK_WITHDRAWN_SQL = `UPDATE work_feed_publications p
+    SET withdrawn = true
+    WHERE p.withdrawn = false
+      AND NOT EXISTS (
+        SELECT 1 FROM work_listings l
+        WHERE l.id = p.source_id AND l.expired = false
+      )`;
+const WITHDRAWN_SQL = `SELECT p.source_id
+    FROM work_feed_publications p
+    LEFT JOIN work_listings l
+      ON l.id = p.source_id AND l.expired = false
+    WHERE l.id IS NULL
+    ORDER BY p.source_id ASC`;
+const CLEAR_WITHDRAWN_SQL = `UPDATE work_feed_publications p
+    SET withdrawn = false
+    FROM unnest($1::text[]) AS served(source_id)
+    WHERE p.source_id = served.source_id AND p.withdrawn = true`;
+const RESTORED_SQL = `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
+           l.posted_at, l.first_seen_at
+    FROM work_feed_publications p
+    JOIN work_listings l ON l.id = p.source_id
+    WHERE p.withdrawn = true AND l.expired = false`;
 
 const clean = (v, n) => stripHtml(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 const isoOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
@@ -46,7 +83,7 @@ function itemOf(row) {
     const text = parts.join(' · ').slice(0, 500).trim();
     return {
         id: row.id,
-        type: 'job',
+        type: TYPE,
         kind: 'work',
         title,
         text,
@@ -55,12 +92,122 @@ function itemOf(row) {
     };
 }
 
-/** The newest live public listings, bounded (the shared source clamps to 1..100 too). */
-async function list(s, { limit = DEFAULT_LIMIT } = {}) {
-    const asked = Number.parseInt(limit, 10);
-    const n = Number.isFinite(asked) ? Math.min(MAX_LIMIT, Math.max(1, asked)) : DEFAULT_LIMIT;
-    const rows = await store.listFeed(s, n);
-    return rows.map(itemOf).filter(Boolean);
+function clampLimit(value) {
+    const asked = Number.parseInt(String(value == null ? DEFAULT_LIMIT : value), 10);
+    return Number.isFinite(asked) ? Math.min(MAX_LIMIT, Math.max(1, asked)) : DEFAULT_LIMIT;
 }
 
-module.exports = { list, itemOf, SITE, SITE_NAME, ORIGIN };
+function sortItems(items) {
+    items.sort((a, b) => (Date.parse(b.at) - Date.parse(a.at)) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) || a.type.localeCompare(b.type));
+    return items;
+}
+
+/** The newest live public listings, bounded (the shared source clamps to 1..100 too). */
+async function list(s, { limit = DEFAULT_LIMIT } = {}) {
+    const n = clampLimit(limit);
+    const rows = await store.listFeed(s, n);
+    return sortItems((Array.isArray(rows) ? rows : []).map(itemOf).filter(Boolean));
+}
+
+/**
+ * Read the current public items, record the ones actually served in work_feed_publications, and return enough for
+ * dependants to stop showing dead rows and restore live rows that left the page.
+ * The page read, tracking, withdrawal discipline and restoration query run in one transaction so a listing cannot be
+ * recorded after expiring without appearing in `withdrawn`.
+ */
+async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
+    if (!s || !s.db || typeof s.tx !== 'function' || typeof s.db.query !== 'function' || typeof s.db.many !== 'function') {
+        throw new TypeError('serve: store s.tx, s.db.query and s.db.many are required');
+    }
+    const n = clampLimit(limit);
+    return await s.tx(async () => {
+        const page = await list(s, { limit: n });
+        await s.db.query(MARK_WITHDRAWN_SQL);
+        const rows = await s.db.many(WITHDRAWN_SQL);
+        const withdrawn = (Array.isArray(rows) ? rows : [])
+            .map((r) => ({ id: String(r.source_id), type: TYPE }))
+            .filter((w) => ID_RE.test(w.id));
+        withdrawn.sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
+        const wkeys = new Set(withdrawn.map((w) => `${w.type}:${w.id}`));
+        // Withdrawal wins over the page: an expiry racing the read never leaves the row in both lists.
+        const items = page.filter((it) => !wkeys.has(`${it.type}:${it.id}`));
+        if (items.length) {
+            await s.db.query(
+                `INSERT INTO work_feed_publications (source_id)
+                 SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
+                [items.map((it) => it.id)],
+            );
+            // A restored row that is back inside the page is served from `items` and cleared from `withdrawn`.
+            await s.db.query(CLEAR_WITHDRAWN_SQL, [items.map((it) => it.id)]);
+        }
+        const served = new Set(items.map((it) => `${it.type}:${it.id}`));
+        const restoredRows = await s.db.many(RESTORED_SQL);
+        const restored = [];
+        for (const row of Array.isArray(restoredRows) ? restoredRows : []) {
+            const item = itemOf(row);
+            const key = item && `${item.type}:${item.id}`;
+            if (item && !served.has(key) && !wkeys.has(key)) restored.push(item);
+        }
+        return { items, withdrawn, restored: sortItems(restored) };
+    });
+}
+
+/** HTTP handler for GET /api/v1/feed/public: public items + explicit withdrawals/restored, ETag/304, CORS and 503. */
+function createWorkFeedHandler({ s, origin = ORIGIN, site = SITE, siteName = SITE_NAME, log = console } = {}) {
+    if (!s || !s.db) throw new TypeError('createWorkFeedHandler: store is required');
+    return async function workFeedHandler(req, res) {
+        res.set({ 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+        const limit = clampLimit(req.query && req.query.limit);
+        let out;
+        try {
+            out = await serve(s, { limit });
+        } catch (err) {
+            if (log && log.warn) log.warn(`[feed-source] ${site}: ${err && err.message}`);
+            res.set('Cache-Control', 'no-store');
+            return res.status(503).send(JSON.stringify({ error: 'The list is not available right now', code: 'feed.unavailable' }));
+        }
+        const wseen = new Set();
+        const withdrawn = [];
+        for (const w of Array.isArray(out.withdrawn) ? out.withdrawn : []) {
+            if (!w || !ID_RE.test(String(w.id || '')) || w.type !== TYPE) continue;
+            const key = `${w.type}:${w.id}`;
+            if (wseen.has(key)) continue;
+            wseen.add(key);
+            withdrawn.push({ id: String(w.id), type: TYPE });
+        }
+        withdrawn.sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
+        const seen = new Set();
+        const items = [];
+        for (const x of Array.isArray(out.items) ? out.items : []) {
+            const it = normaliseItem(x, { origin });
+            if (!it) continue;
+            const key = `${it.type}:${it.id}`;
+            // Withdrawal wins over the page before serialization (and before the ETag is computed).
+            if (wseen.has(key) || seen.has(key)) continue;
+            seen.add(key);
+            items.push(it);
+            if (items.length >= limit) break;
+        }
+        sortItems(items);
+        const restored = [];
+        const rseen = new Set();
+        for (const x of Array.isArray(out.restored) ? out.restored : []) {
+            const it = normaliseItem(x, { origin });
+            if (!it) continue;
+            const key = `${it.type}:${it.id}`;
+            if (wseen.has(key) || seen.has(key) || rseen.has(key)) continue;
+            rseen.add(key);
+            restored.push(it);
+        }
+        sortItems(restored);
+        const body = JSON.stringify({ site, site_name: clean(siteName, 40) || site, items, withdrawn, restored });
+        const tag = `"${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 27)}"`;
+        res.set({ 'Cache-Control': 'public, max-age=60', ETag: tag });
+        const inm = String((req.get && req.get('if-none-match')) || '').replace(/^W\//, '');
+        if (inm && inm === tag) return res.status(304).end();
+        const generated = typeof s.iso === 'function' ? s.iso() : new Date().toISOString();
+        return res.status(200).send(`${body.slice(0, -1)},"generated_at":"${generated}"}`);
+    };
+}
+
+module.exports = { list, serve, itemOf, createWorkFeedHandler, SITE, SITE_NAME, ORIGIN, FEED_PATH };
