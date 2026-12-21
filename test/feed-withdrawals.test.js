@@ -149,6 +149,25 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.deepStrictEqual(r.json().restored, [], 'already-served active history is not announced as restored again');
         });
 
+        await check('legacy listings never served by the feed are withdrawn and restored explicitly', async () => {
+            await reset();
+            const live = await add(1, 'Legacy live Role', '2026-12-03T12:00:00.000Z');
+            const legacy = await add(2, 'Legacy expired Role', '2026-12-01T08:00:00.000Z');
+            await db.query('UPDATE work_listings SET expired = true WHERE id = $1', [legacy]);
+            let r = await feed(1);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [live]);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: legacy, type: 'job' }], 'an expired pre-cutover listing is withdrawn even though this feed never served it');
+            assert.deepStrictEqual(r.json().restored, []);
+            await db.query('UPDATE work_listings SET expired = false WHERE id = $1', [legacy]);
+            r = await feed(1);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [live]);
+            assert.deepStrictEqual(r.json().withdrawn, [], 'the restored legacy row leaves withdrawn');
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [legacy], 'a live legacy row outside the page is restored explicitly');
+            assert.strictEqual(r.json().restored[0].at, '2026-12-01T08:00:00.000Z');
+        });
+
         await check('a removed listing is withdrawn and a failing store answers 503 without dropping tracked rows', async () => {
             await reset();
             const oldest = await add(1, 'Removed Role', '2026-12-01T08:00:00.000Z');
