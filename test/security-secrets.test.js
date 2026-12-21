@@ -16,6 +16,8 @@ const realCreate = appModule.createApp;
 appModule.createApp = async (...a) => { const built = await realCreate(...a); capturedApp = built.app; return built; };
 const { boot, check, done } = require('./helpers/boot');
 const { crawlWrites, getPaths, crawl, listRoutes, expand, leaks, nextAddress, BROKEN, WELL_FORMED } = require('./security-crawl');
+/** The app's own refusals: the answers that turn a write away before the handler that would have done the work. */
+const REFUSALS = ['token.required', 'capability.denied', 'request.malformed_json', 'work.not_found'];
 
 const SECRETS = { OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-oauth-client' };
 
@@ -48,7 +50,7 @@ const ORIGIN = 'https://openvibe.work';
         const people = { anonymous: null, dev };
         // Both bodies: the parser's refusal and the handler's own answer are two cases, and the matrix counts
         // them apart, so a crawl that asked one body only was never the matrix it claimed to be.
-        const r = await crawlWrites(t, capturedApp, () => ['x'], people, SECRETS, { origin: ORIGIN, bodies: [BROKEN, WELL_FORMED] });
+        const r = await crawlWrites(t, capturedApp, () => ['x'], people, SECRETS, { origin: ORIGIN, bodies: [BROKEN, WELL_FORMED], boundaryCodes: REFUSALS });
         // The matrix is counted, not assumed: every write route and path of the app was asked, as every
         // person, each request with its own address, and each one must have reached the app.
         const writePairs = [];
@@ -68,6 +70,32 @@ const ORIGIN = 'https://openvibe.work';
         // guard in front of the routes, or the service's own cross-site refusal), so every write that was answered
         // reached the route's own answer; and the answers are counted by their code, so the handler is named.
         assert.ok(Object.keys(r.codes).length, "the answers are named by the code of the handler that answered (" + JSON.stringify(r.codes) + ")");
+        // The two body cases are counted apart, and every route inside each of them is named: a route that was
+        // turned away before its handler is boundary coverage, and the claim of coverage says which ones those are.
+        assert.equal(r.cases.length, 2, "the two body cases are counted apart");
+        const [broken, wellFormed] = r.cases;
+        assert.equal(broken.expected, r.expected / 2, "the broken body was asked every write route and path, as every person");
+        assert.equal(wellFormed.expected, r.expected / 2, "and so was the well-formed one");
+        // The broken body: no API write reached a handler - the parser refused it before the route saw it.
+        for (const [route, v] of Object.entries(broken.routes)) {
+            if (!route.includes(' /api/')) continue;
+            assert.strictEqual(v.own, 0, "the broken body never reached the handler: " + route);
+            for (const code of Object.keys(v.codes)) assert.ok(REFUSALS.includes(code), "the broken body was refused by a named refusal (" + code + "): " + route);
+        }
+        // The well-formed body: every API write reached its own handler. The internal routes are for internal
+        // callers only, and the rest are the app's own pages, which answer a sign-in or a refusal.
+        for (const [route, v] of Object.entries(wellFormed.routes)) {
+            if (!route.includes(' /api/')) continue;
+            assert.ok(v.own > 0, "the API write reached its own handler: " + route + " " + JSON.stringify(v.codes));
+        }
+        // Every write that reached no handler is one the app refuses by name (the internal route, the API's own
+        // not-found answer) or by shape (a page that answers a sign-in or a refusal, with no code of its own).
+        const uncovered = Object.entries(wellFormed.routes).filter(([, v]) => !v.own).map(([route, v]) => ({ route, codes: Object.keys(v.codes) }));
+        for (const u of uncovered) {
+            for (const code of u.codes) assert.ok(REFUSALS.includes(code), "the refusal is one the app names (" + code + "): " + u.route);
+        }
+        // and the positive evidence: the well-formed body reached the handlers.
+        assert.ok(wellFormed.own > 0, "the well-formed body reached the handlers (" + wellFormed.own + " of " + wellFormed.expected + ")");
         process.stdout.write("  " + r.asked + " write requests: " + writePairs.length + " write routes and paths as " + Object.keys(people).length + " people, with both bodies; the answers by code: " + JSON.stringify(r.codes) + "\n");
         assert.deepStrictEqual(r.found, []);
     });

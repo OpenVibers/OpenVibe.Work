@@ -47,6 +47,31 @@ const APP = { _router: { stack: [{ route: { path: '/thing/:id', methods: { get: 
     assert.equal(both.expected, 4, 'the write route and path, as two people, with two bodies');
     assert.equal(both.asked, 4, 'every one of them was asked');
     assert.deepStrictEqual(both.guarded, [], 'no write was answered by the first-party guard');
+    // The two cases are counted apart, and each route inside each of them is named: a route that reached its
+    // own handler is told from one that was turned away before it.
+    assert.equal(both.cases.length, 2, 'the two body cases are counted apart');
+    for (const rec of both.cases) {
+        assert.equal(rec.expected, both.expected / 2, 'each case asked every write route and path, as every person');
+        assert.equal(rec.answered, rec.expected, 'every request of the case got an answer');
+        assert.equal(rec.own, rec.expected, 'every write of the case reached its own handler');
+        assert.equal(rec.boundary, 0, 'and none of them was turned away before it');
+    }
+    assert.deepStrictEqual(both.cases.map((c) => c.body), [BROKEN, WELL_FORMED], 'the cases are the bodies, in order');
+
+    // An answer with no code is not the route's own answer unless it is a success: a page that answers a
+    // sign-in or a refusal is a refusal in front of the handler, and a page that answers its own work is not.
+    const refused = await crawlWrites({ get: async () => ({ status: 403, text: '<!doctype html><p>Refused</p>', headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN });
+    assert.equal(refused.cases[0].own, 0, 'a refusal page with no code is not the route\'s own answer');
+    assert.equal(refused.cases[0].boundary, refused.cases[0].expected, 'every one of them is boundary coverage');
+    const worked = await crawlWrites({ get: async () => ({ status: 200, text: '<!doctype html><p>Saved</p>', headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN });
+    assert.equal(worked.cases[0].own, worked.cases[0].expected, 'a page that answers its own work is the route\'s own answer');
+
+    // The fixture that only gets an early response fails the claim: the route's own answer is not there, and
+    // the app's not-found answer is a refusal in front of the handler, not the route's answer.
+    const early = await crawlWrites({ get: async () => ({ status: 404, text: JSON.stringify({ code: 'work.not_found' }), headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN, boundaryCodes: ['work.not_found'] });
+    assert.strictEqual(early.cases[0].routes['POST /thing/x'].own, 0, 'a route that only gets the app\'s not-found answer reached no handler');
+    assert.equal(early.cases[0].boundary, early.cases[0].expected, 'and every answer is boundary coverage');
+    assert.deepStrictEqual(Object.keys(early.cases[0].codes), ['work.not_found'], 'and the refusal is named');
 
     // A write answered by a first-party guard is listed: that answer is not the route's own.
     for (const guard of GUARD_CODES) {
