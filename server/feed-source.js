@@ -127,12 +127,26 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
         // /api/v1/jobs reader (or legacy history) are then explicitly withdrawn when the listing expires, while live
         // rows outside the page stay active history and are tracked for a later withdrawal or restoration. Capture
         // the original publication time once; re-ingestion must not move a job's feed position or overwrite it.
+        // Once set it is never rewritten by a steady GET/304.
         await s.db.query(
             `INSERT INTO work_feed_publications (source_id, occurred_at)
              SELECT l.id, COALESCE(NULLIF(l.posted_at, ''), l.first_seen_at) FROM work_listings l
-             ON CONFLICT (source_id) DO UPDATE SET occurred_at = COALESCE(work_feed_publications.occurred_at, EXCLUDED.occurred_at)`,
+             ON CONFLICT (source_id) DO UPDATE SET occurred_at = EXCLUDED.occurred_at
+             WHERE work_feed_publications.occurred_at IS NULL`,
         );
         const page = await list(s, { limit: n });
+        // A listing inserted by an overlapping ingest after the bulk tracking above but before this page read has no
+        // receipt yet. Freeze the exact publication time shown on this first serve BEFORE the withdrawal pass, so the
+        // next ingest changing or omitting its date cannot move it, and an expiry racing this read still withdraws.
+        if (page.length) {
+            await s.db.query(
+                `INSERT INTO work_feed_publications (source_id, occurred_at)
+                 SELECT t.id, t.occurred_at FROM unnest($1::text[], $2::text[]) AS t(id, occurred_at)
+                 ON CONFLICT (source_id) DO UPDATE SET occurred_at = EXCLUDED.occurred_at
+                 WHERE work_feed_publications.occurred_at IS NULL`,
+                [page.map((it) => it.id), page.map((it) => it.at)],
+            );
+        }
         const rows = await s.db.many(WITHDRAWN_SQL);
         const withdrawn = (Array.isArray(rows) ? rows : [])
             .map((r) => ({ id: String(r.source_id), type: TYPE }))
@@ -141,13 +155,6 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
         const wkeys = new Set(withdrawn.map((w) => `${w.type}:${w.id}`));
         // Withdrawal wins over the page: an expiry racing the read never leaves the row in both lists.
         const items = page.filter((it) => !wkeys.has(`${it.type}:${it.id}`));
-        if (items.length) {
-            await s.db.query(
-                `INSERT INTO work_feed_publications (source_id)
-                 SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
-                [items.map((it) => it.id)],
-            );
-        }
         const served = new Set(items.map((it) => `${it.type}:${it.id}`));
         const restoredRows = await s.db.many(RESTORED_SQL);
         const restored = [];

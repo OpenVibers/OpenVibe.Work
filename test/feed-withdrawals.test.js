@@ -224,6 +224,85 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.deepStrictEqual(r.json().restored.map((i) => [i.id, i.at]), [[oldest, '2026-12-01T08:00:00.000Z']], 'the narrow poll still sees the restored card at its original time');
         });
 
+        await check('a job first served between tracking passes freezes its first-served time across overlapping ingest, salary refresh and withdrawal/restoration', async () => {
+            await reset();
+            const newer = await add(21, 'Newer role', '2026-12-10T00:00:00.000Z');
+            const race = jid(20);
+            const many = db.many;
+            let insertRace = true;
+            db.many = async function (sql, params) {
+                if (insertRace && typeof sql === 'string' && sql.includes('LEFT JOIN work_feed_publications p')) {
+                    insertRace = false;
+                    // Overlapping ingest inserts a brand-new listing after the bulk tracking pass but before the page
+                    // read: it is served in this response without a publication receipt yet.
+                    await add(20, 'Race Role', '2026-12-01T00:20:00.000Z', { salary: '€100,000' });
+                }
+                return await many.call(this, sql, params);
+            };
+            let r;
+            try {
+                r = await feed(50);
+            } finally {
+                db.many = many;
+            }
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newer, race]);
+            assert.strictEqual(r.json().items.find((i) => i.id === race).at, '2026-12-01T00:20:00.000Z');
+            assert.ok(r.json().items.find((i) => i.id === race).text.includes('€100,000'));
+            let receipt = await db.maybe('SELECT occurred_at, withdrawn FROM work_feed_publications WHERE source_id = $1', [race]);
+            assert.strictEqual(receipt.occurred_at, '2026-12-01T00:20:00.000Z', 'the first-served time is recorded in the receipt');
+            assert.strictEqual(receipt.withdrawn, false);
+
+            const rowOf = async (id) => await db.maybe('SELECT * FROM work_listings WHERE id = $1', [id]);
+            const reingest = async (patch = {}) => {
+                const row = await rowOf(race);
+                await store.upsertListing(db, {
+                    ...row,
+                    title: patch.title ?? row.title,
+                    salary: patch.salary ?? row.salary,
+                    posted_at: patch.posted_at !== undefined ? patch.posted_at : row.posted_at,
+                    sort_at: patch.sort_at ?? row.sort_at,
+                }, new Date().toISOString());
+            };
+
+            // Overlapping re-ingestion while live changes the source date (00:20 -> 00:40), sort key and salary.
+            await reingest({ title: 'Race Role Updated', salary: '€200,000', posted_at: '2026-12-01T00:40:00.000Z', sort_at: '2026-12-01T00:40:00.000Z' });
+            r = await feed(50);
+            let item = r.json().items.find((i) => i.id === race);
+            assert.strictEqual(item.at, '2026-12-01T00:20:00.000Z', 'the next ingest does not move the first-served time');
+            assert.strictEqual(item.title, 'Race Role Updated');
+            assert.ok(item.text.includes('€200,000'), 'salary refreshes while the time is frozen');
+
+            // Missing source date also must not move the frozen time.
+            await reingest({ salary: '€210,000', posted_at: null, sort_at: '2026-12-05T00:00:00.000Z' });
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newer]);
+            assert.strictEqual(r.json().restored.length, 0, 'a never-withdrawn row is still active history outside the page');
+            r = await feed(50);
+            item = r.json().items.find((i) => i.id === race);
+            assert.strictEqual(item.at, '2026-12-01T00:20:00.000Z', 'missing source date keeps the frozen time');
+            assert.ok(item.text.includes('€210,000'));
+
+            // Expire, re-ingest with changed date/salary and restore outside the page: original time + fresh salary.
+            await db.query('UPDATE work_listings SET expired = true WHERE id = $1', [race]);
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: race, type: 'job' }]);
+            await reingest({ title: 'Race Restored', salary: '€220,000', posted_at: '2027-01-01T00:00:00.000Z', sort_at: '2027-01-01T00:00:00.000Z' });
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newer]);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [race]);
+            assert.strictEqual(r.json().restored[0].at, '2026-12-01T00:20:00.000Z', 'restoration keeps the frozen first-served time');
+            assert.strictEqual(r.json().restored[0].title, 'Race Restored');
+            assert.ok(r.json().restored[0].text.includes('€220,000'));
+            receipt = await db.maybe('SELECT occurred_at FROM work_feed_publications WHERE source_id = $1', [race]);
+            assert.strictEqual(receipt.occurred_at, '2026-12-01T00:20:00.000Z', 'the stored publication time never moves');
+            r = await feed(50);
+            item = r.json().items.find((i) => i.id === race);
+            assert.strictEqual(item.at, '2026-12-01T00:20:00.000Z');
+            assert.ok(item.text.includes('€220,000'));
+            assert.deepStrictEqual(r.json().restored, []);
+        });
+
         await check('legacy listings never served by the feed are withdrawn and restored explicitly', async () => {
             await reset();
             const live = await add(1, 'Legacy live Role', '2026-12-03T12:00:00.000Z');
@@ -327,8 +406,16 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.strictEqual(r.json().restored[0].at, oldest.at, 'rank 51 restoration keeps the original timestamp');
             const rankTag = r.headers.get('etag');
             assert.strictEqual((await feed(50, { 'If-None-Match': rankTag })).status, 304, 'the rank 51 restored response is stable behind 304');
+            // Salary refreshes at the rank edge while the restored row keeps its frozen timestamp and position.
+            await db.query('UPDATE work_listings SET salary = $2 WHERE id = $1', [oldest.id, '€222,000']);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id]);
+            assert.strictEqual(r.json().restored[0].at, oldest.at);
+            assert.ok(r.json().restored[0].text.includes('€222,000'), 'rank 51 restoration refreshes salary');
             r = await feed(100);
             assert.ok(r.json().items.some((i) => i.id === oldest.id), 'a 100-item walk includes the restored row in items');
+            assert.ok(r.json().items.find((i) => i.id === oldest.id).text.includes('€222,000'), 'rank 50/item view refreshes salary');
+            assert.strictEqual(r.json().items.find((i) => i.id === oldest.id).at, oldest.at);
             assert.deepStrictEqual(r.json().restored, [], 'a 100-item walk does not duplicate a served row in restored');
             r = await feed(50);
             assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id], 'the receipt survives the 100-item GET too');
