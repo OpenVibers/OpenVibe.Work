@@ -144,14 +144,28 @@ function writePaths(app, values, { extra = [] } = {}) {
  * answered, and the test says every one of them must have been answered.
  */
 const BROKEN = '{"broken": ';
-async function crawlWrites(t, app, values, people, needles, { concurrency = WRITE_CONCURRENCY, body = BROKEN, origin = null, extra = [] } = {}) {
+/** A body the route itself has to answer: the broken body is what the parser refuses, this one the handler sees. */
+const WELL_FORMED = JSON.stringify({ title: 'x', body: 'x', visibility: 'public' });
+/** The answers of a write that was turned away instead of the route doing its work: the shared share
+ *  router refuses a cookie-authenticated write that carries neither the browser's same-site marker nor
+ *  x-requested-with (`share.csrf` - a guard mounted in front of the routes), and a service refuses a signed-in
+ *  write that does not come from this site (`request.cross_site` - the route's own cross-site check). */
+const GUARD_CODES = ['share.csrf', 'request.cross_site'];
+async function crawlWrites(t, app, values, people, needles, { concurrency = WRITE_CONCURRENCY, body = BROKEN, bodies = null, origin = null, extra = [] } = {}) {
     if (!origin) throw new Error('crawlWrites needs the app origin (config.baseUrl): a write without it is not the request a browser makes');
+    // The bodies are the cases: the parser's refusal and the handler's own answer are two, and the matrix
+    // counts them apart, so a crawl that asked one body only was never the matrix it claimed to be.
+    const list = Array.isArray(bodies) && bodies.length ? bodies : [body];
     const tasks = [];
     for (const { method, path: p } of writePaths(app, values, { extra })) {
-        for (const [who, as] of Object.entries(people)) tasks.push({ who, as, method, path: p });
+        for (const [who, as] of Object.entries(people)) {
+            for (const b of list) tasks.push({ who, as, method, path: p, body: b });
+        }
     }
     const found = [];
     const statuses = {};
+    const codes = {};
+    const guarded = [];
     let answered = 0;
     let asked = 0;
     const missed = [];
@@ -161,13 +175,23 @@ async function crawlWrites(t, app, values, people, needles, { concurrency = WRIT
             const task = queue.shift();
             asked++;
             let r;
-            try { r = await t.get(task.path, { method: task.method.toUpperCase(), ...(task.as ? { as: task.as } : {}), body, headers: { "content-type": "application/json", origin, "sec-fetch-site": "same-origin", "x-forwarded-for": nextAddress() } }); } catch (e) { r = { status: 0, text: "", headers: {} }; missed.push(task.who + " " + task.method + " " + task.path); }
+            try { r = await t.get(task.path, { method: task.method.toUpperCase(), ...(task.as ? { as: task.as } : {}), body: task.body, headers: { "content-type": "application/json", origin, "sec-fetch-site": "same-origin", "x-forwarded-for": nextAddress() } }); } catch (e) { r = { status: 0, text: "", headers: {} }; missed.push(task.who + " " + task.method + " " + task.path); }
             if (r.status) answered++;
             const cls = r.status ? String(r.status)[0] + "xx" : "none";
             statuses[cls] = (statuses[cls] || 0) + 1;
+            // Which handler answered: the code the answer carries, and the guard's own answer by name.
+            const code = codeOf(r);
+            if (code) codes[code] = (codes[code] || 0) + 1;
+            if (GUARD_CODES.includes(code)) guarded.push(task.who + " " + task.method + " " + task.path);
             for (const l of leaks(r, needles)) found.push(task.who + ": " + task.method + " " + task.path + " to " + r.status + " carries " + l.label + " in its " + l.where);
         }
     }));
-    return { found, answered, asked, missed, expected: tasks.length, statuses };
+    return { found, answered, asked, missed, expected: tasks.length, statuses, codes, guarded };
 }
-module.exports = { GET_CONCURRENCY, WRITE_CONCURRENCY, writePaths, crawlWrites, listRoutes, expand, getPaths, leaks, crawl, nextAddress, BROKEN};
+/** The code an answer carries in its JSON body, when it has one ('' otherwise). */
+function codeOf(r) {
+    const text = r && typeof r.text === 'string' ? r.text : '';
+    if (!text || text[0] !== '{') return '';
+    try { const b = JSON.parse(text); return b && typeof b.code === 'string' ? b.code : ''; } catch { return ''; }
+}
+module.exports = { GET_CONCURRENCY, WRITE_CONCURRENCY, writePaths, crawlWrites, listRoutes, expand, getPaths, leaks, crawl, nextAddress, BROKEN, WELL_FORMED, GUARD_CODES};

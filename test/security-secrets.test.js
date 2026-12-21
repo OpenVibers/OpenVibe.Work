@@ -4,7 +4,7 @@
  * internal-secret class). Its environment holds one: its Network OAuth client secret, a sentinel here. Every route
  * the booted app has (listed from Express's router stack) is requested as anonymous, a signed-in person and a Network
  * admin with real and nonsense ids, plus the sign-in callback with a forged code (it posts the client secret to
- * Network), unknown paths and every write route with a broken body. No body or header may carry it, nor may the
+ * Network), unknown paths and every write route with a broken and a well-formed body. No body or header may carry it, nor may the
  * database or the captured log lines.
  *
  *   node test/security-secrets.test.js
@@ -15,7 +15,7 @@ let capturedApp = null;
 const realCreate = appModule.createApp;
 appModule.createApp = async (...a) => { const built = await realCreate(...a); capturedApp = built.app; return built; };
 const { boot, check, done } = require('./helpers/boot');
-const { crawlWrites, getPaths, crawl, listRoutes, expand, leaks, nextAddress } = require('./security-crawl');
+const { crawlWrites, getPaths, crawl, listRoutes, expand, leaks, nextAddress, BROKEN, WELL_FORMED } = require('./security-crawl');
 
 const SECRETS = { OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-oauth-client' };
 
@@ -44,9 +44,11 @@ const ORIGIN = 'https://openvibe.work';
         assert.deepStrictEqual(r.found, []);
     });
 
-    await check('every write route with a broken body, anonymous and as the developer: no sentinel', async () => {
+    await check('every write route, broken and well-formed, anonymous and as the developer: no sentinel in the answer', async () => {
         const people = { anonymous: null, dev };
-        const r = await crawlWrites(t, capturedApp, () => ['x'], people, SECRETS, { origin: ORIGIN });
+        // Both bodies: the parser's refusal and the handler's own answer are two cases, and the matrix counts
+        // them apart, so a crawl that asked one body only was never the matrix it claimed to be.
+        const r = await crawlWrites(t, capturedApp, () => ['x'], people, SECRETS, { origin: ORIGIN, bodies: [BROKEN, WELL_FORMED] });
         // The matrix is counted, not assumed: every write route and path of the app was asked, as every
         // person, each request with its own address, and each one must have reached the app.
         const writePairs = [];
@@ -55,11 +57,18 @@ const ORIGIN = 'https://openvibe.work';
                 for (const p of expand(route.path, () => ['x'])) writePairs.push(method + " " + p);
             }
         }
-        assert.equal(r.expected, writePairs.length * Object.keys(people).length, "every write route and path of the app is in the matrix (" + r.expected + " of " + writePairs.length + " x " + Object.keys(people).length + ")");
+        assert.equal(r.expected, writePairs.length * Object.keys(people).length * 2, "every write route and path of the app is in the matrix, with both bodies (" + r.expected + " of " + writePairs.length + " x " + Object.keys(people).length + " x 2)");
         assert.equal(r.asked, r.expected, "every write route and path was asked as every person (" + r.asked + " of " + r.expected + ")");
         assert.equal(r.answered, r.expected, "every write request got a response (" + r.answered + " of " + r.expected + ")");
         assert.deepStrictEqual(r.missed, [], "every write request reached the app and its answer could be read: " + r.missed.join(", "));
-        process.stdout.write("  " + r.asked + " write requests: " + writePairs.length + " write routes and paths as " + Object.keys(people).length + " people\n");
+        // The route's own answer, not the first-party guard's: a write the share router's CSRF guard refuses
+        // never reached the route, so that answer is not the route's response.
+        assert.deepStrictEqual(r.guarded, [], "every write reached the route's own answer: " + r.guarded.join(", "));
+        // Which handler answered: no write was turned away by a first-party guard (the share router's CSRF
+        // guard in front of the routes, or the service's own cross-site refusal), so every write that was answered
+        // reached the route's own answer; and the answers are counted by their code, so the handler is named.
+        assert.ok(Object.keys(r.codes).length, "the answers are named by the code of the handler that answered (" + JSON.stringify(r.codes) + ")");
+        process.stdout.write("  " + r.asked + " write requests: " + writePairs.length + " write routes and paths as " + Object.keys(people).length + " people, with both bodies; the answers by code: " + JSON.stringify(r.codes) + "\n");
         assert.deepStrictEqual(r.found, []);
     });
 

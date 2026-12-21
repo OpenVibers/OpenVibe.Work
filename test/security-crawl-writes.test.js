@@ -3,13 +3,10 @@
 // every write request carries the app's own Origin - as every person, with a broken body and with a well-formed
 // one - so the routes that answer an origin differently are really reached.
 const assert = require('assert');
-const { crawlWrites, BROKEN } = require('./security-crawl');
+const { crawlWrites, BROKEN, WELL_FORMED, GUARD_CODES } = require('./security-crawl');
 
 /** The app's own origin: the write half sends it, or the crawl refuses to run. */
 const ORIGIN = 'https://openvibe.work';
-/** A body the parser refuses, and one the route itself has to answer. */
-const WELL_FORMED = JSON.stringify({ title: 'x', body: 'x', visibility: 'public' });
-
 /** An app with one route that has a parameter: the crawler needs its router stack. */
 const APP = { _router: { stack: [{ route: { path: '/thing/:id', methods: { get: true, post: true } } }] } };
 
@@ -43,6 +40,19 @@ const APP = { _router: { stack: [{ route: { path: '/thing/:id', methods: { get: 
             // router's CSRF guard answers 403 `share.csrf` for a cookie-authenticated write without it.
             assert.equal(one.marker, 'same-origin', 'and it carries the browser same-site marker');
         }
+    }
+
+    // Both bodies in one crawl: the matrix counts them apart, and the answers are named by their code.
+    const both = await crawlWrites(alive, APP, () => ['x'], { anonymous: null, dev: 'D' }, {}, { bodies: [BROKEN, WELL_FORMED], origin: ORIGIN });
+    assert.equal(both.expected, 4, 'the write route and path, as two people, with two bodies');
+    assert.equal(both.asked, 4, 'every one of them was asked');
+    assert.deepStrictEqual(both.guarded, [], 'no write was answered by the first-party guard');
+
+    // A write answered by a first-party guard is listed: that answer is not the route's own.
+    for (const guard of GUARD_CODES) {
+        const guarded = await crawlWrites({ get: async () => ({ status: 403, text: JSON.stringify({ code: guard }), headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [BROKEN, WELL_FORMED], origin: ORIGIN });
+        assert.equal(guarded.guarded.length, guarded.expected, 'every write was answered by ' + guard + ' and is listed (' + guarded.guarded.length + ' of ' + guarded.expected + ')');
+        assert.deepStrictEqual(guarded.codes, { [guard]: guarded.expected }, 'the answers are counted by their code');
     }
 
     // A write crawl without the app origin does not run at all.
