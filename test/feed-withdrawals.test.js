@@ -168,6 +168,80 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.strictEqual(r.json().restored[0].at, '2026-12-01T08:00:00.000Z');
         });
 
+        await check('restoration stays durable across a wider reader and an expiry between marking and reading', async () => {
+            await reset();
+            const rows = [];
+            for (let n = 1; n <= 52; n++) {
+                const at = new Date(Date.parse('2026-11-01T00:00:00.000Z') + n * 3600000).toISOString();
+                rows.push({ id: await add(n, `Role ${n}`, at), at });
+            }
+            const oldest = rows[0];
+            const newest = rows[rows.length - 1];
+            const top50 = rows.slice(2).reverse().map((x) => x.id);
+
+            // Let this request's page snapshot see the oldest row live, then expire it right before the dead-set
+            // read (the old separate marking/reading window). It is still withdrawn, and must stay restorable.
+            const many = db.many;
+            let expireBeforeDead = oldest.id;
+            db.many = async function (sql, params) {
+                if (expireBeforeDead && typeof sql === 'string' && sql.includes('l.id IS NULL')) {
+                    const id = expireBeforeDead;
+                    expireBeforeDead = null;
+                    await db.query('UPDATE work_listings SET expired = true WHERE id = $1', [id]);
+                }
+                return await many.call(this, sql, params);
+            };
+            let r;
+            try {
+                r = await feed(50);
+            } finally {
+                db.many = many;
+            }
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), top50);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: oldest.id, type: 'job' }]);
+            assert.deepStrictEqual(r.json().restored, []);
+
+            // The row is live again below Network's first 50. A 100-item reader serves it in items but must keep
+            // the restoration receipt for Network's 50-item poll.
+            await db.query('UPDATE work_listings SET expired = false WHERE id = $1', [oldest.id]);
+            r = await feed(100);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.strictEqual(r.json().items.length, 52);
+            assert.strictEqual(r.json().items[51].id, oldest.id);
+            assert.deepStrictEqual(r.json().restored, [], 'a wide page serves the row in items');
+            let receipt = await db.maybe('SELECT withdrawn FROM work_feed_publications WHERE source_id = $1', [oldest.id]);
+            assert.strictEqual(receipt.withdrawn, true, 'the wide reader keeps the restoration receipt');
+
+            // Network's 50-item poll receives the row in restored at its original timestamp, stable on 304 and
+            // still present for a reader without the ETag.
+            r = await feed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), top50);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id]);
+            assert.strictEqual(r.json().restored[0].at, oldest.at, 'restored row keeps its original publication time');
+            assert.strictEqual(r.json().restored[0].title, 'Role 1');
+            const restoredTag = r.headers.get('etag');
+            assert.strictEqual((await feed(50, { 'If-None-Match': restoredTag })).status, 304, 'the durable restored response stays behind its ETag');
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id], 'another reader still receives the restoration');
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id]);
+            assert.deepStrictEqual(r.json().restored.map((i) => i.id), [oldest.id], 'a narrower reader is not the only one served');
+            receipt = await db.maybe('SELECT withdrawn FROM work_feed_publications WHERE source_id = $1', [oldest.id]);
+            assert.strictEqual(receipt.withdrawn, true, 'restoration stays pending while outside the first 50');
+
+            // Once the restored row rises into Network's first 50 it is served in items and the receipt clears.
+            await db.query('UPDATE work_listings SET expired = true WHERE id = ANY($1::text[])', [[rows[50].id, rows[51].id]]);
+            r = await feed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.ok(r.json().items.some((i) => i.id === oldest.id), 'the restored row is now inside the first 50');
+            assert.deepStrictEqual(r.json().restored, [], 'a row served inside the first 50 no longer needs restoring');
+            receipt = await db.maybe('SELECT withdrawn FROM work_feed_publications WHERE source_id = $1', [oldest.id]);
+            assert.strictEqual(receipt.withdrawn, false, 'the restoration receipt clears only after canonical page service');
+            assert.ok(r.json().items.some((i) => i.id === rows[1].id), 'still-active history outside the page stays untouched');
+        });
+
         await check('a removed listing is withdrawn and a failing store answers 503 without dropping tracked rows', async () => {
             await reset();
             const oldest = await add(1, 'Removed Role', '2026-12-01T08:00:00.000Z');

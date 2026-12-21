@@ -34,23 +34,31 @@ const MAX_LIMIT = 100;
 const TYPE = 'job';
 const ID_RE = /^[A-Za-z0-9._:~-]{1,160}$/;
 
-const MARK_WITHDRAWN_SQL = `UPDATE work_feed_publications p
-    SET withdrawn = true
-    WHERE p.withdrawn = false
-      AND NOT EXISTS (
-        SELECT 1 FROM work_listings l
-        WHERE l.id = p.source_id AND l.expired = false
-      )`;
-const WITHDRAWN_SQL = `SELECT p.source_id
+// One statement derives the dead set and persists its withdrawal receipt, so an expiry that lands during this
+// request cannot be announced without also recording withdrawn=true (and therefore remaining restorable later).
+const WITHDRAWN_SQL = `WITH dead AS (
+    SELECT p.source_id
     FROM work_feed_publications p
     LEFT JOIN work_listings l
       ON l.id = p.source_id AND l.expired = false
     WHERE l.id IS NULL
-    ORDER BY p.source_id ASC`;
+), marked AS (
+    UPDATE work_feed_publications p
+    SET withdrawn = true
+    FROM dead d
+    WHERE p.source_id = d.source_id AND p.withdrawn = false
+)
+SELECT source_id FROM dead ORDER BY source_id ASC`;
+// Only the top 50 (Network's page) may clear a restoration receipt: a wider reader must not consume a restoration
+// that sits below the first 50. A still-live restored item below that page remains in `restored` until it enters it.
 const CLEAR_WITHDRAWN_SQL = `UPDATE work_feed_publications p
     SET withdrawn = false
     FROM unnest($1::text[]) AS served(source_id)
-    WHERE p.source_id = served.source_id AND p.withdrawn = true`;
+    WHERE p.source_id = served.source_id AND p.withdrawn = true
+      AND EXISTS (
+        SELECT 1 FROM work_listings l
+        WHERE l.id = p.source_id AND l.expired = false
+      )`;
 const RESTORED_SQL = `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
            l.posted_at, l.first_seen_at
     FROM work_feed_publications p
@@ -130,7 +138,6 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
              SELECT l.id FROM work_listings l
              ON CONFLICT (source_id) DO NOTHING`,
         );
-        await s.db.query(MARK_WITHDRAWN_SQL);
         const rows = await s.db.many(WITHDRAWN_SQL);
         const withdrawn = (Array.isArray(rows) ? rows : [])
             .map((r) => ({ id: String(r.source_id), type: TYPE }))
@@ -145,8 +152,10 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
                  SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
                 [items.map((it) => it.id)],
             );
-            // A restored row that is back inside the page is served from `items` and cleared from `withdrawn`.
-            await s.db.query(CLEAR_WITHDRAWN_SQL, [items.map((it) => it.id)]);
+            // A restored row that is back inside Network's first 50 is served from `items` and cleared from
+            // `withdrawn`; wider pages do not clear receipts for rows below that page.
+            const canonical = items.slice(0, DEFAULT_LIMIT).map((it) => it.id);
+            await s.db.query(CLEAR_WITHDRAWN_SQL, [canonical]);
         }
         const served = new Set(items.map((it) => `${it.type}:${it.id}`));
         const restoredRows = await s.db.many(RESTORED_SQL);
