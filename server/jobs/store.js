@@ -266,8 +266,11 @@ const listRecent = (s, limit = 5, { remote = false } = {}) => s.db.many(
 
 /** The newest live listings for the network feed source (server/feed-source.js), in /api/v1/jobs order, capped at 100. */
 const listFeed = (s, limit = 50) => s.db.many(
-    `SELECT id, title, company, location, remote, job_type, salary, excerpt, posted_at, first_seen_at
-       FROM work_listings WHERE expired = false ORDER BY sort_at DESC, id DESC LIMIT $1`,
+    `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
+            l.posted_at, l.first_seen_at, p.occurred_at AS feed_occurred_at
+       FROM work_listings l
+       LEFT JOIN work_feed_publications p ON p.source_id = l.id
+      WHERE l.expired = false ORDER BY COALESCE(p.occurred_at, l.sort_at) DESC, l.id DESC LIMIT $1`,
     [Math.min(100, Math.max(1, Number(limit) || 50))]);
 
 /**

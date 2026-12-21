@@ -54,7 +54,7 @@ SELECT source_id FROM dead ORDER BY source_id ASC`;
 // later opening can move a formerly-served row below the page. While the listing stays live, `withdrawn=true`
 // keeps it available in `restored` whenever it is outside the page; expiry marks the same row withdrawn again.
 const RESTORED_SQL = `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
-           l.posted_at, l.first_seen_at
+           l.posted_at, l.first_seen_at, p.occurred_at AS feed_occurred_at
     FROM work_feed_publications p
     JOIN work_listings l ON l.id = p.source_id
     WHERE p.withdrawn = true AND l.expired = false`;
@@ -65,7 +65,7 @@ const isoOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new 
 /** One work_listings row → one feed item, or null when it has no usable time or title. */
 function itemOf(row) {
     if (!row || !row.id) return null;
-    const at = isoOf(row.posted_at) || isoOf(row.first_seen_at);
+    const at = isoOf(row.feed_occurred_at) || isoOf(row.posted_at) || isoOf(row.first_seen_at);
     if (!at) return null;
     const l = listing.meta(row);
     const title = clean(l.title, 300);
@@ -123,15 +123,16 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
     }
     const n = clampLimit(limit);
     return await s.tx(async () => {
-        const page = await list(s, { limit: n });
         // Track every existing listing, not only the rows this page serves: cards Network wrote from the retired
         // /api/v1/jobs reader (or legacy history) are then explicitly withdrawn when the listing expires, while live
-        // rows outside the page stay active history and are tracked for a later withdrawal or restoration.
+        // rows outside the page stay active history and are tracked for a later withdrawal or restoration. Capture
+        // the original publication time once; re-ingestion must not move a job's feed position or overwrite it.
         await s.db.query(
-            `INSERT INTO work_feed_publications (source_id)
-             SELECT l.id FROM work_listings l
-             ON CONFLICT (source_id) DO NOTHING`,
+            `INSERT INTO work_feed_publications (source_id, occurred_at)
+             SELECT l.id, COALESCE(NULLIF(l.posted_at, ''), l.first_seen_at) FROM work_listings l
+             ON CONFLICT (source_id) DO UPDATE SET occurred_at = COALESCE(work_feed_publications.occurred_at, EXCLUDED.occurred_at)`,
         );
+        const page = await list(s, { limit: n });
         const rows = await s.db.many(WITHDRAWN_SQL);
         const withdrawn = (Array.isArray(rows) ? rows : [])
             .map((r) => ({ id: String(r.source_id), type: TYPE }))

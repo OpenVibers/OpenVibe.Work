@@ -10,6 +10,7 @@
 const assert = require('assert');
 const { normaliseItem } = require('openvibe-shared/feed-source');
 const { boot, check, done } = require('./helpers/boot');
+const store = require('../server/jobs/store');
 
 const ORIGIN = 'https://openvibe.work';
 const jid = (n) => `job_${String(n).padStart(26, '0')}`;
@@ -149,6 +150,78 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.deepStrictEqual(r.json().withdrawn, [], 'still-active history outside the page is never withdrawn');
             assert.deepStrictEqual(r.json().restored.map((i) => i.id), [middle], 'a wider GET does not consume a restoration receipt');
             assert.strictEqual(r.json().restored[0].at, '2026-12-02T10:00:00.000Z', 'repeat restoration keeps the original timestamp');
+        });
+
+        await check('real board re-ingestion refreshes fields without moving the original publication time across repeated withdrawals and restorations', async () => {
+            await reset();
+            const oldest = await add(11, 'Original Role', '2026-12-01T08:00:00.000Z', { company: 'Old Co', salary: '€90,000' });
+            const middle = await add(12, 'Middle Role', '2026-12-02T10:00:00.000Z', { company: 'Middle Co', salary: '€110,000' });
+            const newest = await add(13, 'Newest Role', '2026-12-03T12:00:00.000Z', { company: 'Newest Co', salary: '€130,000' });
+            let r = await feed(50);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest, middle, oldest]);
+            assert.strictEqual(r.json().items.find((i) => i.id === oldest).at, '2026-12-01T08:00:00.000Z');
+
+            // Normal board re-ingestion while active changes the source date and salary; the feed item keeps the
+            // original publication time and refreshes the public card fields.
+            const rowOf = async (id) => await db.maybe('SELECT * FROM work_listings WHERE id = $1', [id]);
+            const reingest = async (id, patch = {}) => {
+                const row = await rowOf(id);
+                await store.upsertListing(db, {
+                    ...row,
+                    title: patch.title ?? row.title,
+                    company: patch.company ?? row.company,
+                    salary: patch.salary ?? row.salary,
+                    posted_at: patch.posted_at !== undefined ? patch.posted_at : row.posted_at,
+                    sort_at: patch.sort_at ?? row.sort_at,
+                }, new Date().toISOString());
+            };
+            await reingest(oldest, { title: 'Updated Original Role', company: 'New Co', salary: '€105,000', posted_at: '2026-12-25T08:00:00.000Z', sort_at: '2026-12-25T08:00:00.000Z' });
+            r = await feed(50);
+            const activeItem = r.json().items.find((i) => i.id === oldest);
+            assert.strictEqual(activeItem.at, '2026-12-01T08:00:00.000Z', 're-ingestion keeps the original publication time');
+            assert.strictEqual(activeItem.title, 'Updated Original Role');
+            assert.ok(activeItem.text.includes('New Co') && activeItem.text.includes('€105,000'), activeItem.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest, middle, oldest], 're-ingestion does not move the original feed position');
+
+            // Expire, re-ingest with a changed date and new title/salary: the restored card returns at its original
+            // time while refreshing salary/company/title.
+            await db.query('UPDATE work_listings SET expired = true WHERE id = $1', [oldest]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: oldest, type: 'job' }]);
+            await reingest(oldest, { title: 'Restored Once', company: 'Once Co', salary: '€115,000', posted_at: '2027-01-05T08:00:00.000Z', sort_at: '2027-01-05T08:00:00.000Z' });
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest]);
+            assert.strictEqual(r.json().restored.length, 1);
+            assert.strictEqual(r.json().restored[0].id, oldest);
+            assert.strictEqual(r.json().restored[0].at, '2026-12-01T08:00:00.000Z', 'restored re-ingested job keeps its original publication time');
+            assert.strictEqual(r.json().restored[0].title, 'Restored Once');
+            assert.ok(r.json().restored[0].text.includes('Once Co') && r.json().restored[0].text.includes('€115,000'));
+            assert.deepStrictEqual(r.json().withdrawn, []);
+
+            // Expire and re-ingest again, this time omitting the source date: the original time still survives
+            // repeated withdrawal/restoration and salary/fields refresh again.
+            await db.query('UPDATE work_listings SET expired = true WHERE id = $1', [oldest]);
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: oldest, type: 'job' }]);
+            const beforeMissing = await rowOf(oldest);
+            await reingest(oldest, { title: 'Restored Twice', company: 'Twice Co', salary: '€125,000', posted_at: null, sort_at: beforeMissing.first_seen_at });
+            r = await feed(1);
+            assert.strictEqual(r.json().restored.length, 1);
+            assert.strictEqual(r.json().restored[0].id, oldest);
+            assert.strictEqual(r.json().restored[0].at, '2026-12-01T08:00:00.000Z', 'missing source date keeps the stored original publication time');
+            assert.strictEqual(r.json().restored[0].title, 'Restored Twice');
+            assert.ok(r.json().restored[0].text.includes('Twice Co') && r.json().restored[0].text.includes('€125,000'));
+            const stored = await db.maybe('SELECT occurred_at FROM work_feed_publications WHERE source_id = $1', [oldest]);
+            assert.ok(stored && stored.occurred_at, 'the original publication time is persisted in the receipt');
+
+            // A wider reader includes the restored row in items at the original position with the refreshed fields.
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest, middle, oldest]);
+            assert.strictEqual(r.json().items.find((i) => i.id === oldest).at, '2026-12-01T08:00:00.000Z');
+            assert.ok(r.json().items.find((i) => i.id === oldest).text.includes('€125,000'));
+            assert.deepStrictEqual(r.json().restored, []);
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().restored.map((i) => [i.id, i.at]), [[oldest, '2026-12-01T08:00:00.000Z']], 'the narrow poll still sees the restored card at its original time');
         });
 
         await check('legacy listings never served by the feed are withdrawn and restored explicitly', async () => {
