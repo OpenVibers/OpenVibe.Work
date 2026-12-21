@@ -55,6 +55,8 @@ const PRIVATE = ['/auth/', '/api/'];
             assert.ok(r.text.includes('(https://openvibe.services)'), 'no pointer to the developer platform');
             assert.ok(r.text.includes('https://openvibe.work/sitemap.xml'), 'sitemap not listed');
             assert.ok(r.text.includes('(https://openvibe.work/llms-full.txt)'), 'llms-full.txt not listed');
+            assert.ok(r.text.includes('## Command line') && r.text.includes('https://openvibe.work/feed.json'), 'command line and JSON Feed listed');
+            assert.ok(r.text.lastIndexOf('\n## ') === r.text.indexOf('\n## Optional\n'), 'Optional stays last after command line');
             for (const p of ['/auth/']) assert.ok(!r.text.includes(`https://openvibe.work${p}`), `private path in llms.txt: ${p}`);
         });
 
