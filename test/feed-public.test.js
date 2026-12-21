@@ -174,7 +174,11 @@ const HOSTILE_SOURCE_ID = '1900999';
         });
 
         await check('a failing store answers 503 feed.unavailable instead of crashing', async () => {
-            await t.ctx.s.db.query('ALTER TABLE work_listings RENAME TO work_listings_feed_test');
+            // Break the list read itself rather than renaming the table: hosted Postgres runs tests as a role that
+            // does not own work_listings, so DDL fails before the route is reached. The handler must turn a store
+            // rejection into the shared feed-source 503.
+            const many = t.ctx.s.db.many;
+            t.ctx.s.db.many = async () => { throw new Error('feed store unavailable'); };
             try {
                 const r = await t.get(FEED_PATH);
                 assert.strictEqual(r.status, 503, r.text);
@@ -182,8 +186,11 @@ const HOSTILE_SOURCE_ID = '1900999';
                 assert.strictEqual(r.headers.get('cache-control'), 'no-store');
                 assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
             } finally {
-                await t.ctx.s.db.query('ALTER TABLE work_listings_feed_test RENAME TO work_listings');
+                t.ctx.s.db.many = many;
             }
+            const recovered = await t.get(FEED_PATH);
+            assert.strictEqual(recovered.status, 200, recovered.text);
+            assert.ok(Array.isArray(recovered.json().items), 'the feed recovers once the store answers again');
         });
     } finally { await t.close(); }
     done();
