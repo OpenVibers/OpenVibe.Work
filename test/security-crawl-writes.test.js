@@ -73,6 +73,12 @@ const APP = { _router: { stack: [{ route: { path: '/thing/:id', methods: { get: 
     assert.equal(early.cases[0].boundary, early.cases[0].expected, 'and every answer is boundary coverage');
     assert.deepStrictEqual(Object.keys(early.cases[0].codes), ['work.not_found'], 'and the refusal is named');
 
+    // A server error is not the route's own answer either: it is a refusal, and the mounted test fails a
+    // route that answers only with server errors.
+    const broken = await crawlWrites({ get: async () => ({ status: 500, text: '<!doctype html><p>Error</p>', headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN });
+    assert.equal(broken.cases[0].own, 0, 'a server error is not the route\'s own answer');
+    assert.equal(broken.cases[0].boundary, broken.cases[0].expected, 'it is a refusal');
+
     // A write answered by a first-party guard is listed: that answer is not the route's own.
     for (const guard of GUARD_CODES) {
         const guarded = await crawlWrites({ get: async () => ({ status: 403, text: JSON.stringify({ code: guard }), headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [BROKEN, WELL_FORMED], origin: ORIGIN });
