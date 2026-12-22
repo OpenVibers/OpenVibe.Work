@@ -264,6 +264,15 @@ const listRecent = (s, limit = 5, { remote = false } = {}) => s.db.many(
     `SELECT * FROM work_listings WHERE expired = false${remote ? ' AND remote = true' : ''} ORDER BY sort_at DESC, id DESC LIMIT $1`,
     [Math.min(50, Math.max(1, limit))]);
 
+/** The newest live listings for the network feed source (server/feed-source.js), in /api/v1/jobs order, capped at 100. */
+const listFeed = (s, limit = 50) => s.db.many(
+    `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
+            l.posted_at, l.first_seen_at, p.occurred_at AS feed_occurred_at
+       FROM work_listings l
+       LEFT JOIN work_feed_publications p ON p.source_id = l.id
+      WHERE l.expired = false ORDER BY COALESCE(p.occurred_at, l.sort_at) DESC, l.id DESC LIMIT $1`,
+    [Math.min(100, Math.max(1, Number(limit) || 50))]);
+
 /**
  * What the home page shows about the whole board, from the live listings only: how many, how many are remote, how
  * many companies, how many arrived in the last day and week, the tags most listings carry, the places most listings
@@ -461,7 +470,7 @@ function decodeCursor(v) {
 }
 
 module.exports = {
-    search, facets, similarListings, getListing, disclosureRate, countsBySource, listRecent, listSalaried, homeSummary, recentIds, upsertListing, upsertListings, expireListing, liveCount,
+    search, facets, similarListings, getListing, disclosureRate, countsBySource, listRecent, listFeed, listSalaried, homeSummary, recentIds, upsertListing, upsertListings, expireListing, liveCount,
     beginFetch, finishFetch, sourceFetches, expire, listSaved, createSaved, getSaved, deleteSaved, newCount, touchSaved, toWire, toSavedWire, filtersOf,
     idOf, encodeCursor, decodeCursor, PAGE_SIZE, MAX_PAGE, MAX_SAVED, LISTING_ID, COUNTS_MS, kept,
 };

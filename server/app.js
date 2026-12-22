@@ -35,6 +35,8 @@ const { createCallerLimits } = require('./http/caller-limits');
 const { createIngest } = require('./ingest');
 const { createFromSources } = require('./ingest/from-sources');
 const { createIndexNow } = require('openvibe-shared/indexnow');
+const { FEED_PATH } = require('openvibe-shared/feed-source');
+const workFeed = require('./feed-source');
 const { createSearchIndex } = require('./search-index');
 const accountDataLib = require('./identity/account-data');
 const { createNetworkSender } = require('openvibe-sdk/account-data');
@@ -243,6 +245,10 @@ async function createApp(opts = {}) {
 
     // ── API ─────────────────────────────────────────────────
     app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: Number(process.env.WORK_API_RATE_LIMIT_PER_MIN) || 240, standardHeaders: true, legacyHeaders: false, handler: (req, res) => contracts.http.sendProblem(res, 429, 'rate_limited', { detail: 'too many requests from this address; retry shortly', ctx: req.ov }) }));
+    // The network feed (openvibe-shared/feed-source, plan 10c): Work's newest public, non-expired listings, polled by
+    // Network's site-feeds like every other open site. Public, cross-origin, cached and validated with explicit
+    // withdrawals/restoration; mounted before createApi so its no-store/principal middleware does not apply.
+    app.get(FEED_PATH, workFeed.createWorkFeedHandler({ s }));
     app.use('/api/v1', createApi(ctx));
     app.use('/api', (req, res) => contracts.http.sendProblem(res, 404, 'route.not_found', { detail: 'No such API route', ctx: req.ov }));
 

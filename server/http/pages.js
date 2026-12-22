@@ -23,7 +23,7 @@ const showcase = require('openvibe-shared/showcase');
 const kit = require('openvibe-shared/kit');
 const cache = require('openvibe-shared/cache-policy');
 const { asyncRouter } = require('./router');
-const { createDiscoveryRoutes, homeJsonLd } = require('./discovery');
+const { createDiscoveryRoutes, homeJsonLd, DESCRIPTION } = require('./discovery');
 const { sameOrigin } = require('./principal');
 const { html, raw, table, notice, time } = require('../render/html');
 const { foldBlock, pickBlock } = require('../render/short');
@@ -222,7 +222,7 @@ ${listing.listingList(salaried, { sourceOf, empty: '' })}</section>`) });
         page(req, res, {
             index: true, cache: signedIn(req) ? null : PUBLIC_CACHE,
             title: 'Jobs from open job boards, with sources',
-            description: `Search ${total ? `${n(total)} ` : ''}jobs from open job boards, each with its source and date, plus saved searches, alerts through OpenVibe.Watch and an application tracker.`,
+            description: DESCRIPTION,
             jsonLd: [
                 ...homeJsonLd(config),
                 latest.length ? seo.jsonLd.itemList('Latest remote jobs on OpenVibe.Work', latest.map((row) => ({ name: row.title, url: `${base}/jobs/${row.id}` })), { url: `${base}${remoteHref}` }) : null,

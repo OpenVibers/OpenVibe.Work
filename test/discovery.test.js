@@ -55,6 +55,8 @@ const PRIVATE = ['/auth/', '/api/'];
             assert.ok(r.text.includes('(https://openvibe.services)'), 'no pointer to the developer platform');
             assert.ok(r.text.includes('https://openvibe.work/sitemap.xml'), 'sitemap not listed');
             assert.ok(r.text.includes('(https://openvibe.work/llms-full.txt)'), 'llms-full.txt not listed');
+            assert.ok(r.text.includes('## Command line') && r.text.includes('https://openvibe.work/feed.json'), 'command line and JSON Feed listed');
+            assert.ok(r.text.lastIndexOf('\n## ') === r.text.indexOf('\n## Optional\n'), 'Optional stays last after command line');
             for (const p of ['/auth/']) assert.ok(!r.text.includes(`https://openvibe.work${p}`), `private path in llms.txt: ${p}`);
         });
 
@@ -90,8 +92,8 @@ const PRIVATE = ['/auth/', '/api/'];
 
         await check('home page: WebSite + the site\'s primary type, the same for every crawler', async () => {
             const r = await t.get('/');
-            // The home's meta description is a sentence for search results (50-160 characters), not "Name — tagline".
-            { const d = (/<meta name="description" content="([^"]*)"/.exec(r.text) || [])[1] || ''; assert.ok(d.length >= 50 && d.length <= 160 && !d.includes(' — '), `home description: ${d}`); }
+            // The home's meta description is the one shared summary (50-160 characters), the same sentence JSON-LD and llms serve.
+            { const d = (/<meta name="description" content="([^"]*)"/.exec(r.text) || [])[1] || ''; const { DESCRIPTION } = require('../server/http/discovery'); assert.ok(d.length >= 50 && d.length <= 160, `home description: ${d}`); assert.strictEqual(d, DESCRIPTION, 'home meta description is the shared summary'); }
             assert.strictEqual(r.status, 200);
             const blocks = [...r.text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
             const types = blocks.map((b) => b['@type']);

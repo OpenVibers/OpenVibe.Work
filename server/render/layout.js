@@ -89,10 +89,11 @@ function renderPage(o) {
     return shell.page({
         name: SITE_NAME,
         lang: 'en',
-        title: o.title || `${SITE_NAME}: ${TAGLINE}`,
+        title: o.title || `${TAGLINE.replace(/\.$/, '')} · ${SITE_NAME}`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || `${SITE_NAME} — ${TAGLINE}`,
+        // The one shared home summary (discovery DESCRIPTION, pinned by test).
+        description: o.description || 'OpenVibe.Work — Find work on open job boards. Every listing names its source; searchable and free to read, no account needed.',
         canonical,
         // A public page names its Markdown twin (openvibe-shared/agent-layer).
         agentLayer: hasTwin,
@@ -107,7 +108,7 @@ function renderPage(o) {
 ${appIcon.headTags({ site: 'work' })}
 <link rel="stylesheet" href="${asset('css/app.css')}">
 ${o.feed ? `<link rel="alternate" type="application/atom+xml" title="${esc(o.feed.title)}" href="${esc(o.feed.href)}">` : ''}
-${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'OpenVibe.Work — new job listings' })}
+${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', json: '/feed.json', title: 'OpenVibe.Work — new job listings' })}
 ${(o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(ovServe.url(name))}">`).join('\n')}
 ${(o.localStyles || []).map((rel) => `<link rel="stylesheet" href="${asset(rel)}">`).join('\n')}
 ${(o.inlineStyles || []).map((css) => `<style>${css}</style>`).join('\n')}
