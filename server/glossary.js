@@ -7,6 +7,7 @@
  * the failure propagates so the route answers honestly instead of inventing terms.
  * Entries without a label or an https target URL are dropped here, never rendered.
  */
+class GlossaryUnavailable extends Error {}
 const HTTPS = /^https:\/\//;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -71,8 +72,8 @@ function glossaryPage({ terms = [], version = '' } = {}) {
         + (t.aliases && t.aliases.length ? `<dd class="muted">Also called: ${esc(t.aliases.join(', '))}</dd>` : '');
     return `<h1>Glossary</h1>
 <p class="muted">${terms.length} term${terms.length === 1 ? '' : 's'} OpenVibe links to, from the network registry${version ? ` (version ${esc(version)})` : ''}. Each one links to the best page for it: a site, a docs section, a tool or a wiki article.</p>
-<nav aria-label="Glossary sections"><ul>${ordered.map(([k, label]) => `<li><a href="#glossary-${esc(k)}">${esc(label)} (${byKind.get(k).length})</a></li>`).join('')}</ul></nav>
+<nav class="glossary-jumps" aria-label="Glossary sections"><ul>${ordered.map(([k, label]) => `<li><a href="#glossary-${esc(k)}">${esc(label)} (${byKind.get(k).length})</a></li>`).join('')}</ul></nav>
 ${ordered.map(([k, label]) => `<section><h2 id="glossary-${esc(k)}">${esc(label)}</h2><dl>${byKind.get(k).map(row).join('')}</dl></section>`).join('\n')}`;
 }
 
-module.exports = { createGlossaryClient, cleanTerm, glossaryPage };
+module.exports = { createGlossaryClient, cleanTerm, glossaryPage, GlossaryUnavailable };

@@ -36,6 +36,7 @@ const PAGE_TEXT = {
     '/companies': ['Companies hiring', 'Every company with open listings on the boards OpenVibe.Work reads, most openings first, each with a page of its jobs, where they are and which boards list them.'],
     '/sources': ['Sources', 'The public job boards OpenVibe.Work gathers from, the terms each is used under as applied here, and when each was last read.'],
     '/docs': ['API', 'The OpenVibe.Work API: search the listings, read one with its provenance, list the sources and their terms, keep saved searches.'],
+    '/glossary': ['Glossary', 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry, each linking to its best page.'],
     '/updates': ['What shipped on OpenVibe.Work', 'This site\'s update log, from the network changelog feed.'],
 };
 
@@ -63,6 +64,7 @@ const publicPages = () => [
     { path: '/companies', changefreq: 'daily', priority: 0.8 },
     { path: '/sources', changefreq: 'weekly', priority: 0.6 },
     { path: '/docs', changefreq: 'monthly', priority: 0.5 },
+    { path: '/glossary', changefreq: 'weekly', priority: 0.6 },
     { path: '/updates', changefreq: 'daily', priority: 0.5 },
 ];
 
@@ -146,6 +148,7 @@ curl -fsS -H "Accept: text/markdown" "${abs('/jobs')}" | head -20
                     { title: 'Search the listings', url: abs('/jobs'), note: 'Filter by words, workplace, job type and location.' },
                     { title: 'Browse by city, field and type', url: abs('/jobs/browse'), note: 'One address per search: /jobs/in/berlin, /jobs/remote, /jobs/field/design, /jobs/in/berlin/internship.' },
                     { title: 'Where the listings come from', url: abs('/sources'), note: `${sources.SOURCES.map((x) => x.name).join(', ')}, with the terms each is used under.` },
+                    { title: 'Glossary', url: abs('/glossary'), note: 'every term OpenVibe links to, from the network registry' },
                 ] },
                 { title: 'For machines', links: [
                     { title: 'The API', url: abs('/docs'), note: 'GET /api/v1/jobs, /jobs/:id, /sources — public.' },

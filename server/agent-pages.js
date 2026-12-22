@@ -5,7 +5,7 @@
 // A twin is the page's own render: the page router answers the request in-process, signed out, so a twin cannot
 // drift from the page a browser gets and never carries a signed-in person's view. A saved search, the applications
 // and a missing listing or company answer nothing and have no twin.
-const TWIN_PATH_RE = /^\/(?:jobs(?:\/[^/]+){0,3}|companies(?:\/[^/]+)?|sources|docs|updates)?$/;
+const TWIN_PATH_RE = /^\/(?:jobs(?:\/[^/]+){0,3}|companies(?:\/[^/]+)?|sources|docs|glossary|updates)?$/;
 
 /** A request as an anonymous browser makes it: no session, no cookies. */
 function anonymousRequest(path, query, host) {
@@ -44,10 +44,17 @@ function captureResponse() {
     };
 }
 
-function createAgentPages({ router, host }) {
+function createAgentPages({ router, host, config = null, glossary = null }) {
     async function renderPublicPage(path, { query } = {}) {
         const p = String(path || '/').replace(/\/+$/, '') || '/';
         if (!TWIN_PATH_RE.test(p)) return null;
+        if (p === '/glossary' && typeof glossary === 'function') {
+            // Same page builder and registry cache as the HTML route; a cold outage throws GlossaryUnavailable so
+            // the agent layer answers 503 Markdown instead of a missing-twin 404.
+            const o = await glossary();
+            const { renderPage } = require('./render/layout');
+            return { html: renderPage({ ...o, viewer: { kind: 'anonymous' }, config, path: '/glossary' }) };
+        }
         const req = anonymousRequest(p, query, host);
         req.viewer = { kind: 'anonymous' };
         const res = captureResponse();

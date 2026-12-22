@@ -835,28 +835,40 @@ ${raw(showcase.code({ title: 'Search, then read one', samples: [{ label: 'bash',
     }));
 
     // ── Glossary (plan-link-graph-1218 piece 7) ─────────────
-    // The network term registry rendered as this site's glossary page; the client caches by TTL and
-    // serves its last good entry on a failed refresh; with nothing cached a registry outage is a 503.
+    // The network term registry rendered as this site's glossary page and the same page's Markdown twin.
+    // The client caches by TTL and serves its last good entry on a failed refresh; with nothing cached a
+    // registry outage is a 503 in both representations.
     const glossary = require('../glossary');
     const terms = glossary.createGlossaryClient({ networkUrl: config.networkUrl });
-    r.get('/glossary', async (req, res) => {
+    const glossaryDocument = async () => {
         let data;
         try { data = await terms.list(); }
-        catch {
-            return page(req, res, {
-                title: 'Glossary unavailable',
-                body: html`<h1>Glossary unavailable</h1><p>The network term registry could not be read just now. Please try again in a few minutes.</p>`,
-            }, 503);
-        }
+        catch { throw new glossary.GlossaryUnavailable('The network term registry could not be read just now.'); }
         const jsonLd = [seo.jsonLd.itemList('OpenVibe glossary', data.terms.slice(0, 50).map((term) => ({ name: term.label, url: term.url })), { url: `${config.baseUrl.replace(/\/+$/, '')}/glossary` })];
-        return page(req, res, {
-            index: true, cache: PUBLIC_CACHE,
+        return {
+            index: true, cache: PUBLIC_CACHE, path: '/glossary', canonical: '/glossary',
             title: 'Glossary',
             description: 'Every term OpenVibe links to, from the network registry, each linking to its best page.',
             crumbs: [{ label: 'Home', href: '/' }, { label: 'Glossary' }],
             jsonLd,
             body: raw(glossary.glossaryPage(data)),
-        });
+        };
+    };
+    r.glossaryDocument = glossaryDocument;
+    r.get('/glossary', async (req, res) => {
+        try {
+            return page(req, res, await glossaryDocument());
+        } catch (err) {
+            if (!(err instanceof glossary.GlossaryUnavailable)) throw err;
+            res.set('Retry-After', '30');
+            res.set('X-Robots-Tag', 'noindex, nofollow');
+            res.set('Cache-Control', cache.htmlHeaders({ private: true }));
+            return page(req, res, {
+                path: '/glossary', canonical: '/glossary', index: false,
+                title: 'Glossary unavailable',
+                body: html`<h1>Glossary unavailable</h1><p>The network term registry could not be read just now. Please try again in a few minutes.</p>`,
+            }, 503);
+        }
     });
 
     // ── Discovery: robots.txt, sitemap.xml, llms.txt, llms-full.txt ──

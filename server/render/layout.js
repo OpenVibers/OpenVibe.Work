@@ -33,6 +33,7 @@ const NAV = [
     { label: 'Applications', href: '/applications', icon: 'steps', signedIn: true },
     { label: 'Sources', href: '/sources', icon: 'link', more: true },
     { label: 'API', href: '/docs', icon: 'code', more: true },
+    { label: 'Glossary', href: '/glossary', more: true },
 ];
 
 const hashes = new Map();
@@ -144,7 +145,7 @@ function send(res, status, o) {
     // A page rendered for a signed-in person names them in the account bar: never shared caches.
     const personal = o.viewer && o.viewer.kind === 'user';
     if (!res.get('Cache-Control')) res.set('Cache-Control', !personal && o.cache ? o.cache : cache.htmlHeaders({ private: true }));
-    res.set('Vary', 'Cookie');
+    res.vary('Cookie');
     // The Link header names the same twin as the head, query included, where the site sets headers.
     if (TWIN_PATH_RE.test(String(o.path || '/').split('?')[0]) && status !== 404) {
         res.set('Link', linkHeaderTags(`${o.config.baseUrl}${o.path || '/'}`, '/llms.txt').header);

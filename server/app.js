@@ -29,6 +29,7 @@ const { createPrincipal } = require('./http/principal');
 const settingsLib = require('./settings');
 const { verifyServiceToken } = require('openvibe-sdk/auth');
 const { createApi } = require('./http/api');
+const { GlossaryUnavailable } = require('./glossary');
 const { createPageRoutes } = require('./http/pages');
 const { createServiceReadiness } = require('./observability');
 const { createCallerLimits } = require('./http/caller-limits');
@@ -265,9 +266,26 @@ async function createApp(opts = {}) {
         const agentRouter = express.Router();
         require('openvibe-shared/agent-layer').mount(agentRouter, {
             descriptor: require('./agent-descriptor'),
-            render: require('./agent-pages').createAgentPages({ router: pageRoutes, host: new URL(config.baseUrl).hostname }).renderPublicPage,
+            render: require('./agent-pages').createAgentPages({ router: pageRoutes, host: new URL(config.baseUrl).hostname, config, glossary: pageRoutes.glossaryDocument }).renderPublicPage,
+        });
+        agentRouter.use((err, req, res, next) => {
+            if (!(err instanceof GlossaryUnavailable)) return next(err);
+            // A cold registry outage is a 503 in the Markdown twin too, not a missing-twin 404.
+            res.status(503).type('text/markdown').set({
+                'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Retry-After': '30',
+            }).send('# Glossary unavailable\n\nThe network term registry could not be read just now. Please try again in a few minutes.\n');
         });
         app.use((req, res, next) => {
+            if ((req.method === 'GET' || req.method === 'HEAD') && /^\/glossary(?:\.md)?\/?$/.test(req.path)) {
+                res.vary('Accept');
+                res.vary('Cookie');
+                res.vary('Authorization');
+                const url = new URL(req.url, 'http://localhost');
+                if (req.path.endsWith('/')) return res.redirect(308, req.path.slice(0, -1) + url.search);
+                const named = req.path === '/glossary.md' || url.searchParams.get('format') === 'markdown';
+                if (named || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
+                return next();
+            }
             if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
             const p = String(req.path || '');
             // Every other /.well-known/ file belongs to discovery: mcp.md is not a page twin.
