@@ -139,6 +139,90 @@ async function startFakeNetwork({ tokens = ['svc-token-1', 'svc-token-2'], rejec
         assert.strictEqual(directCalls.length, 2);
     });
 
+    await check('route templates keep mount prefixes, capture /openapi.json, never record raw URLs and leave unmatched routes null', async () => {
+        const fake = await startFakeNetwork();
+        const t = await boot({ env: { ANALYTICS_INGEST_URL: `${fake.url}/api/v1/analytics/ingest`, ANALYTICS_VISITOR_KEY: VISITOR_KEY, OV_NETWORK_INTERNAL_URL: fake.url } });
+        try {
+            assert.strictEqual((await t.get('/api/v1/ping')).status, 200);
+            assert.strictEqual((await t.get('/jobs')).status, 200);
+            assert.strictEqual((await t.get('/openapi.json')).status, 200);
+            await t.get('/jobs/unknown-listing-123');
+            assert.strictEqual((await t.get('/auth/me')).status, 200);
+            assert.strictEqual((await t.get('/definitely-unmatched-route-123?secret=ignored')).status, 404);
+            await t.ctx.analytics.flush();
+            const events = fake.calls.ingest.flatMap((entry) => (entry.body && entry.body.events) || []);
+            const routes = events.map((e) => e.route);
+            assert.ok(routes.includes('/api/v1/ping'), `mounted API route keeps its /api/v1 prefix: ${JSON.stringify(routes)}`);
+            assert.ok(!routes.includes('/ping'), 'the router-relative /ping label is never merged with another route');
+            assert.ok(routes.includes('/jobs'), 'page /jobs keeps its own template');
+            assert.ok(routes.includes('/api/v1/jobs') || routes.includes('/api/v1/ping'), 'API templates stay distinct from page templates');
+            assert.ok(routes.includes('/openapi.json'), `public /openapi.json is captured: ${JSON.stringify(routes)}`);
+            assert.ok(routes.includes('/jobs/:id'), 'dynamic listing route records the static template');
+            assert.ok(routes.includes('/auth/me'), 'mounted auth router keeps its /auth prefix');
+            const unmatched = events.filter((e) => e.route === null);
+            assert.ok(unmatched.length >= 1 && unmatched.some((e) => e.status === 404), 'unmatched routes have no route template');
+            const wire = JSON.stringify(events);
+            assert.ok(!wire.includes('unknown-listing-123'), 'raw dynamic paths/ids are never recorded');
+            assert.ok(!wire.includes('definitely-unmatched-route-123'), 'raw unmatched URLs are never recorded');
+            assert.ok(!wire.includes('secret=ignored'), 'raw query strings are never recorded');
+            await t.ctx.analytics.stop();
+        } finally { await t.close(); await fake.close(); }
+    });
+
+    await check('collector uses Work resolved Network URL, client id and secret defaults (and accepts the resolved config)', async () => {
+        const express = require('express');
+        const run = async (collector, fetchCalls) => {
+            assert.ok(collector, 'collector starts with valid credentials and resolved defaults');
+            const app = express();
+            app.use(collector);
+            app.get('/ping123', (_q, r) => r.json({ ok: true }));
+            const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+            try {
+                const res = await fetch(`http://127.0.0.1:${server.address().port}/ping123`);
+                assert.strictEqual(res.status, 200);
+                await res.text();
+                await collector.flush();
+                await collector.stop();
+            } finally { await new Promise((resolve) => server.close(resolve)); }
+            assert.strictEqual(fetchCalls.tokens.length, 1);
+            assert.ok(fetchCalls.ingest.length >= 1, 'event delivered');
+        };
+        const fakeNetworkFor = (calls) => async (url, init = {}) => {
+            const u = String(url);
+            if (u.includes('/oauth/token')) {
+                calls.tokens.push({ url: u, body: String(init.body || '') });
+                return new Response(JSON.stringify({ access_token: 'svc-token', expires_in: 300 }), { status: 200, headers: { 'content-type': 'application/json' } });
+            }
+            if (u.includes('/api/v1/analytics/ingest')) {
+                calls.ingest.push({ url: u, auth: new Headers(init.headers).get('authorization') });
+                return new Response(null, { status: 202 });
+            }
+            throw new Error('unexpected fetch ' + u);
+        };
+        // Raw environment with only the secret and ingest settings: Work's documented defaults for Network URL
+        // (http://127.0.0.1:4000) and OAuth client id (work) must still turn the collector on.
+        const callsEnv = { tokens: [], ingest: [] };
+        const envCollector = createAnalyticsCollector({
+            env: { ANALYTICS_INGEST_URL: 'http://127.0.0.1:43199/api/v1/analytics/ingest', ANALYTICS_VISITOR_KEY: VISITOR_KEY, OV_OAUTH_CLIENT_SECRET: 'secret-only' },
+            fetchImpl: fakeNetworkFor(callsEnv), log: silent,
+        });
+        await run(envCollector, callsEnv);
+        assert.strictEqual(callsEnv.tokens[0].url, 'http://127.0.0.1:4000/oauth/token', 'default Network internal URL is used');
+        assert.ok(callsEnv.tokens[0].body.includes('client_id=work'), 'default OAuth client id work is used');
+        assert.ok(callsEnv.tokens[0].body.includes('client_secret=secret-only'));
+        // createApp passes Work's resolved config: the collector uses config.networkInternalUrl / config.oauth values
+        // (including their defaults resolved by server/config.js) rather than ignoring them.
+        const callsCfg = { tokens: [], ingest: [] };
+        const configCollector = createAnalyticsCollector({
+            env: { ANALYTICS_INGEST_URL: 'https://resolved.network/api/v1/analytics/ingest', ANALYTICS_VISITOR_KEY: VISITOR_KEY },
+            config: { oauth: { clientId: 'work', clientSecret: 'resolved-secret' }, networkInternalUrl: 'https://resolved.network' },
+            fetchImpl: fakeNetworkFor(callsCfg), log: silent,
+        });
+        await run(configCollector, callsCfg);
+        assert.strictEqual(callsCfg.tokens[0].url, 'https://resolved.network/oauth/token', 'resolved Network URL is used');
+        assert.ok(callsCfg.tokens[0].body.includes('client_id=work') && callsCfg.tokens[0].body.includes('client_secret=resolved-secret'));
+    });
+
     await check('server/index.js stops the analytics collector on shutdown', () => {
         const fs = require('fs');
         const path = require('path');

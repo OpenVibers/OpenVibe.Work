@@ -58,6 +58,16 @@ function createTokenClient({ tokenUrl, clientId, clientSecret, audience, scope, 
     return { getToken, invalidate };
 }
 
+/** The full static route template (mount prefix + Express route path), or null for an unmatched route. */
+function fullRouteTemplate(req) {
+    const routePath = req && req.route ? req.route.path : null;
+    if (typeof routePath !== 'string' || !routePath) return null;
+    const base = typeof req.baseUrl === 'string' ? req.baseUrl.replace(/\/+$/, '') : '';
+    const path = routePath.startsWith('/') ? routePath : `/${routePath}`;
+    if (!base) return path;
+    return path === '/' ? base : `${base}${path}`;
+}
+
 /** The proxy address only from the loopback nginx (never from a direct caller); the SDK hashes it itself. */
 function clientIp(req) {
     const remote = req && req.socket ? req.socket.remoteAddress : '';
@@ -73,19 +83,26 @@ function clientIp(req) {
 /**
  * @returns {null | Function} the SDK collector middleware (with .stats/.flush/.stop), or null when off.
  */
-function createAnalyticsCollector({ env = process.env, fetchImpl = globalThis.fetch, log = console } = {}) {
+function createAnalyticsCollector({ env = process.env, config = null, fetchImpl = globalThis.fetch, log = console } = {}) {
     const source = env || {};
-    if (/^(1|true|yes|on)$/i.test(String(source.WORK_DRILL || ''))) return null;
-    const ingestUrl = String(source.ANALYTICS_INGEST_URL || '').trim().replace(/\/+$/, '');
+    const analyticsConfig = config && config.analytics ? config.analytics : null;
+    const drill = analyticsConfig ? !!analyticsConfig.drill : /^(1|true|yes|on)$/i.test(String(source.WORK_DRILL || ''));
+    if (drill) return null;
+    const ingestRaw = analyticsConfig ? analyticsConfig.ingestUrl : source.ANALYTICS_INGEST_URL;
+    const ingestUrl = String(ingestRaw || '').trim().replace(/\/+$/, '');
     if (!ingestUrl) return null;
-    const clientId = String(source.OV_OAUTH_CLIENT_ID || '').trim();
-    const clientSecret = String(source.OV_OAUTH_CLIENT_SECRET || '').trim();
-    const networkInternalUrl = String(source.OV_NETWORK_INTERNAL_URL || '').trim().replace(/\/+$/, '');
+    // Use Work's resolved configuration (OV_OAUTH_CLIENT_ID defaults to 'work', OV_NETWORK_INTERNAL_URL to
+    // http://127.0.0.1:4000); the documented setup works without restating those defaults in the environment.
+    const oauth = config && config.oauth ? config.oauth : null;
+    const clientId = String(oauth && oauth.clientId !== undefined && oauth.clientId !== '' ? oauth.clientId : (source.OV_OAUTH_CLIENT_ID || 'work')).trim();
+    const clientSecret = String(oauth && oauth.clientSecret !== undefined ? oauth.clientSecret : (source.OV_OAUTH_CLIENT_SECRET || '')).trim();
+    const networkRaw = config && config.networkInternalUrl !== undefined ? config.networkInternalUrl : (source.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000');
+    const networkInternalUrl = String(networkRaw || '').trim().replace(/\/+$/, '');
     if (!clientId || !clientSecret || !networkInternalUrl) {
         log.warn('[Analytics] collector off: ANALYTICS_INGEST_URL is set but Work has no OAuth client id/secret / Network internal URL');
         return null;
     }
-    const visitorKey = String(source.ANALYTICS_VISITOR_KEY || '').trim();
+    const visitorKey = String((analyticsConfig ? analyticsConfig.visitorKey : source.ANALYTICS_VISITOR_KEY) || '').trim();
     if (!visitorKey) {
         log.warn('[Analytics] collector off: ANALYTICS_INGEST_URL is set but ANALYTICS_VISITOR_KEY is not');
         return null;
@@ -118,6 +135,7 @@ function createAnalyticsCollector({ env = process.env, fetchImpl = globalThis.fe
             fetch: ingestFetch,
             visitorKey,
             clientIp,
+            describeRequest: (req) => ({ route: fullRouteTemplate(req) }),
             getServiceToken: async () => {
                 const token = await tokens.getToken();
                 if (typeof token !== 'string' || !token || /\s/.test(token)) throw new Error('analytics service token unavailable');
@@ -130,4 +148,4 @@ function createAnalyticsCollector({ env = process.env, fetchImpl = globalThis.fe
     }
 }
 
-module.exports = { createAnalyticsCollector, createTokenClient, SITE, INGEST_SCOPE };
+module.exports = { createAnalyticsCollector, createTokenClient, fullRouteTemplate, SITE, INGEST_SCOPE };

@@ -81,6 +81,13 @@ async function createApp(opts = {}) {
     const ctx = { config, s, keys, sso, principal, settings, log };
 
     const app = express();
+    // Analytics P1 (plan-analytics-1219): one bounded event per finished request, env-gated and inert when
+    // unconfigured. Mounted before /openapi.json and every router so public API docs, mounted API prefixes and
+    // page routes are all counted with their full static templates.
+    const collector = opts.analytics !== undefined ? opts.analytics : createAnalyticsCollector({ env: opts.env || process.env, config, fetchImpl, log });
+    ctx.analytics = collector;
+    app.locals.analytics = collector;
+    if (collector) app.use(collector);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
@@ -111,11 +118,6 @@ async function createApp(opts = {}) {
     // none. server/index.js flushes it on stop and keeps the table to 14 days.
     ctx.telemetry = createHttpTelemetry({ service: 'work', sink: opts.telemetrySink || createPgTelemetrySink({ db: s.db, log }), skipPrefixes: ['/shared'], intervalMs: 60_000 });
     app.use(ctx.telemetry.middleware());
-    // Analytics P1 (plan-analytics-1219): one bounded event per finished request, env-gated and inert when unconfigured.
-    const collector = opts.analytics !== undefined ? opts.analytics : createAnalyticsCollector({ env: opts.env || process.env, fetchImpl, log });
-    ctx.analytics = collector;
-    app.locals.analytics = collector;
-    if (collector) app.use(collector);
     app.locals.ctx = ctx;
     const valkey = opts.valkey !== undefined ? opts.valkey : (config.valkey.url ? require('openvibe-sdk/valkey').createValkey({ url: config.valkey.url, prefix: config.valkey.prefix, log }) : null);
     ctx.valkey = valkey;
