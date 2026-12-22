@@ -17,7 +17,10 @@ appModule.createApp = async (...a) => { const built = await realCreate(...a); ca
 const { boot, check, done } = require('./helpers/boot');
 const { crawlWrites, getPaths, crawl, listRoutes, expand, leaks, nextAddress, BROKEN, WELL_FORMED } = require('./security-crawl');
 /** The app's own refusals: the answers that turn a write away before the handler that would have done the work. */
-const REFUSALS = ['token.required', 'capability.denied', 'request.malformed_json', 'work.not_found'];
+const REFUSALS = ['token.required', 'capability.denied', 'request.malformed_json', 'work.not_found', 'work.internal_only'];
+/** The write routes the app mounts on a path: the SDK's account-events consumer is middleware, so the
+ *  route list cannot see it, and the matrix asks it explicitly. */
+const MOUNTED = [{ method: 'post', path: '/internal/events' }];
 
 const SECRETS = { OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-oauth-client' };
 
@@ -50,7 +53,7 @@ const ORIGIN = 'https://openvibe.work';
         const people = { anonymous: null, dev };
         // Both bodies: the parser's refusal and the handler's own answer are two cases, and the matrix counts
         // them apart, so a crawl that asked one body only was never the matrix it claimed to be.
-        const r = await crawlWrites(t, capturedApp, () => ['x'], people, SECRETS, { origin: ORIGIN, bodies: [BROKEN, WELL_FORMED], boundaryCodes: REFUSALS });
+        const r = await crawlWrites(t, capturedApp, () => ['x'], people, SECRETS, { origin: ORIGIN, bodies: [BROKEN, WELL_FORMED], boundaryCodes: REFUSALS, extra: MOUNTED });
         // The matrix is counted, not assumed: every write route and path of the app was asked, as every
         // person, each request with its own address, and each one must have reached the app.
         const writePairs = [];
@@ -59,6 +62,9 @@ const ORIGIN = 'https://openvibe.work';
                 for (const p of expand(route.path, () => ['x'])) writePairs.push(method + " " + p);
             }
         }
+        // The SDK's account-events consumer is mounted by the app on a path, so the route list sees it as
+        // middleware and not as a route: the matrix asks it explicitly, as the POST it is.
+        for (const e of MOUNTED) writePairs.push(e.method + " " + e.path);
         assert.equal(r.expected, writePairs.length * Object.keys(people).length * 2, "every write route and path of the app is in the matrix, with both bodies (" + r.expected + " of " + writePairs.length + " x " + Object.keys(people).length + " x 2)");
         assert.equal(r.asked, r.expected, "every write route and path was asked as every person (" + r.asked + " of " + r.expected + ")");
         assert.equal(r.answered, r.expected, "every write request got a response (" + r.answered + " of " + r.expected + ")");
@@ -87,6 +93,19 @@ const ORIGIN = 'https://openvibe.work';
         for (const [route, v] of Object.entries(wellFormed.routes)) {
             if (!route.includes(' /api/')) continue;
             assert.ok(v.own > 0, "the API write reached its own handler: " + route + " " + JSON.stringify(v.codes));
+        }
+        // The SDK's mounted account-events route is a write route of the app: the matrix asks it, and its own
+        // refusal - it is for internal callers only - answers it in both body cases.
+        for (const c of [broken, wellFormed]) {
+            const v = c.routes['POST /internal/events'];
+            assert.ok(v, "the mounted account-events route is in the matrix (" + c.body + ")");
+            assert.strictEqual(v.own, 0, "the internal route never reaches a handler of its own: " + c.body);
+            assert.ok(v.codes['work.internal_only'], "and it answers its own refusal: " + c.body + " " + JSON.stringify(v.codes));
+        }
+        // A server error is not coverage: no write the app can read may be answered with one, whether the
+        // route was reached or not.
+        for (const [route, v] of Object.entries(wellFormed.routes)) {
+            for (const status of Object.keys(v.statuses)) assert.ok(Number(status) < 500, "the write was answered with a server error (" + status + "): " + route);
         }
         // Every write that reached no handler is one the app refuses by name (the internal route, the API's own
         // not-found answer) or by shape (a page that answers a sign-in or a refusal, with no code of its own).

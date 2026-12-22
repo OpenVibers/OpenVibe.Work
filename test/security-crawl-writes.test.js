@@ -74,10 +74,10 @@ const APP = { _router: { stack: [{ route: { path: '/thing/:id', methods: { get: 
     assert.deepStrictEqual(Object.keys(early.cases[0].codes), ['work.not_found'], 'and the refusal is named');
 
     // A server error is not the route's own answer either: it is a refusal, and the mounted test fails a
-    // route that answers only with server errors.
+    // route that answers only with server errors, with a code or without one.
     const broken = await crawlWrites({ get: async () => ({ status: 500, text: '<!doctype html><p>Error</p>', headers: {} }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN });
     assert.equal(broken.cases[0].own, 0, 'a server error is not the route\'s own answer');
-    assert.equal(broken.cases[0].boundary, broken.cases[0].expected, 'it is a refusal');
+    assert.equal(broken.cases[0].error, broken.cases[0].expected, "it is the app's error, not a refusal");
 
     // A write answered by a first-party guard is listed: that answer is not the route's own.
     for (const guard of GUARD_CODES) {
@@ -85,6 +85,16 @@ const APP = { _router: { stack: [{ route: { path: '/thing/:id', methods: { get: 
         assert.equal(guarded.guarded.length, guarded.expected, 'every write was answered by ' + guard + ' and is listed (' + guarded.guarded.length + ' of ' + guarded.expected + ')');
         assert.deepStrictEqual(guarded.codes, { [guard]: guarded.expected }, 'the answers are counted by their code');
     }
+
+    // A server failure is never the route's own answer, not even when it carries the app's own code: the
+    // app's coded answers are its own (route.not_found, rate_limited) and its server error is its own
+    // (internal.error), and a server error fails the claim instead of counting as coverage.
+    const coded = await crawlWrites({ get: async () => ({ status: 500, text: JSON.stringify({ code: 'internal.error' }) }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN });
+    assert.equal(coded.cases[0].own, 0, "a coded server error is not the route's own answer");
+    assert.equal(coded.cases[0].error, 1, "and it is counted as the app's server error");
+    const limited = await crawlWrites({ get: async () => ({ status: 429, text: JSON.stringify({ code: 'rate_limited' }) }) }, APP, () => ['x'], { anonymous: null }, {}, { bodies: [WELL_FORMED], origin: ORIGIN, boundaryCodes: ['rate_limited'] });
+    assert.equal(limited.cases[0].own, 0, "the app's own rate limit is a refusal, not the route's answer");
+    assert.deepStrictEqual(Object.keys(limited.cases[0].codes), ['rate_limited'], 'and it is named');
 
     // A write crawl without the app origin does not run at all.
     let thrown = null;

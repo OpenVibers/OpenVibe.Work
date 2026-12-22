@@ -169,7 +169,7 @@ async function crawlWrites(t, app, values, people, needles, { concurrency = WRIT
     const boundary = [];
     // The cases, counted apart, and the routes inside each of them: a route that was never reached by its own
     // handler is named here, so the claim of coverage can say which routes it does not have.
-    const cases = list.map((b) => ({ body: b, expected: 0, answered: 0, own: 0, guarded: 0, boundary: 0, codes: {}, routes: {} }));
+    const cases = list.map((b) => ({ body: b, expected: 0, answered: 0, own: 0, guarded: 0, boundary: 0, error: 0, codes: {}, routes: {} }));
     let answered = 0;
     let asked = 0;
     const missed = [];
@@ -190,7 +190,8 @@ async function crawlWrites(t, app, values, people, needles, { concurrency = WRIT
             // app's own boundary refusal (a named code, or an answer with no code that is not a success - a page
             // that answers a sign-in form). A request turned away before the handler is boundary coverage: it
             // reached the app, but not the route, so it cannot count as the route's answer.
-            const kind = GUARD_CODES.includes(code) ? 'guarded'
+            const kind = r.status >= 500 ? 'error'
+                : GUARD_CODES.includes(code) ? 'guarded'
                 : (boundaryCodes.includes(code) || (!code && !(r.status >= 200 && r.status < 300)) ? 'boundary' : 'own');
             if (kind === 'guarded') guarded.push(task.who + ' ' + task.method + ' ' + task.path);
             if (kind === 'boundary') boundary.push(task.who + ' ' + task.method + ' ' + task.path + (code ? ' ' + code : ''));
@@ -203,6 +204,7 @@ async function crawlWrites(t, app, values, people, needles, { concurrency = WRIT
             const key = task.method.toUpperCase() + ' ' + task.path;
             const route = rec.routes[key] || (rec.routes[key] = { own: 0, codes: {}, actors: {}, statuses: {} });
             if (kind === 'own') route.own++;
+            if (kind === 'error') route.error = (route.error || 0) + 1;
             if (code) route.codes[code] = (route.codes[code] || 0) + 1;
             route.statuses[r.status] = (route.statuses[r.status] || 0) + 1;
             // The person who asked: the outcome belongs to a method, a path, an actor and a body case.
