@@ -18,6 +18,8 @@ const { createServiceOutbox } = require('openvibe-sdk/events');
 const { createSearchFeed } = require('openvibe-publishing/search-feed');
 const sources = require('./jobs/sources');
 const listing = require('./render/listing');
+const pay = require('./jobs/pay');
+const { repairText } = require('./jobs/text');
 
 const EVENT_TYPES = ['work.index_document.upserted', 'work.index_document.deleted'];
 const START_DELAY_MS = 60_000;
@@ -29,7 +31,7 @@ function describe(row) {
     const src = sources.byId(row.source);
     const where = [l.location, l.remote ? 'remote' : '', listing.jobTypeLabel(l.job_type)].filter(Boolean).join(' · ');
     const excerpt = listing.plainExcerpt(row);
-    const facts = [where, l.salary].filter(Boolean).join(' · ');
+    const facts = [where, repairText(pay.payOf(row).text)].filter(Boolean).join(' · ');
     return {
         listed: !row.expired,
         title: listing.fullTitle(l),
