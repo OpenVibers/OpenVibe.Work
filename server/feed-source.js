@@ -40,11 +40,12 @@ const ID_RE = /^[A-Za-z0-9._:~-]{1,160}$/;
 // tracked, so without a bound every listing that ever expired would be named in every answer (about 500 a day) and
 // Network would delete each one again on every changed read. A week covers Network missing reads for days.
 const WITHDRAWN_DAYS = 7;
-// A tracked listing that is live again starts a fresh withdrawal window when it next leaves.
-const LIVE_AGAIN_SQL = `UPDATE work_feed_publications p
+// A tracked listing this answer serves as live (in `items` or `restored`) starts a fresh withdrawal window when it
+// next leaves. Cleared for exactly the rows served, after the answer is decided: a listing relisted while a read is
+// under way is still restored by that read, so Network writes its card back and its next expiry must be announced.
+const SERVED_AGAIN_SQL = `UPDATE work_feed_publications
     SET withdrawn_at = NULL
-    FROM work_listings l
-    WHERE l.id = p.source_id AND l.expired = false AND p.withdrawn_at IS NOT NULL`;
+    WHERE source_id = ANY($1::text[]) AND withdrawn_at IS NOT NULL`;
 // One statement derives the dead set and persists its withdrawal receipt, so an expiry that lands during this
 // request cannot be announced without also recording withdrawn=true (and therefore remaining restorable later).
 // $1 is now (a listing leaving now starts its window), $2 the oldest withdrawal still announced.
@@ -158,7 +159,6 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
                 [page.map((it) => it.id), page.map((it) => it.at)],
             );
         }
-        await s.db.query(LIVE_AGAIN_SQL);
         const nowMs = typeof s.now === 'function' ? s.now() : Date.now();
         const rows = await s.db.many(WITHDRAWN_SQL, [new Date(nowMs).toISOString(), new Date(nowMs - WITHDRAWN_DAYS * 86_400_000).toISOString()]);
         const withdrawn = (Array.isArray(rows) ? rows : [])
@@ -176,6 +176,8 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
             const key = item && `${item.type}:${item.id}`;
             if (item && !served.has(key) && !wkeys.has(key)) restored.push(item);
         }
+        const again = [...items, ...restored].map((it) => it.id);
+        if (again.length) await s.db.query(SERVED_AGAIN_SQL, [again]);
         return { items, withdrawn, restored: sortItems(restored) };
     });
 }

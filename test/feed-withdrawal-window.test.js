@@ -81,6 +81,37 @@ const jid = (n) => `job_${String(n).padStart(26, '0')}`;
             d = await feed();
             assert.deepStrictEqual(d.withdrawn, []);
         });
+
+        await check('a listing restored by a read it came back during is withdrawn again when it next expires', async () => {
+            // Withdrawn long ago: its first window is over.
+            const flap = await add(10, '2026-10-01T08:00:00.000Z', true);
+            let d = await feed();
+            assert.ok(d.withdrawn.some((w) => w.id === flap));
+            clock += 30 * DAY;
+            d = await feed();
+            assert.ok(!d.withdrawn.some((w) => w.id === flap), 'its first window has ended');
+
+            // The board relists it while a read is under way, after the read decided what is live again: the read
+            // still sends it in `restored`, so Network writes its card back.
+            const many = db.many;
+            db.many = async function (sql, params) {
+                if (typeof sql === 'string' && sql.includes('p.withdrawn = true AND l.expired = false')) await setExpired(flap, false);
+                return await many.call(this, sql, params);
+            };
+            try {
+                d = await feed();
+            } finally {
+                db.many = many;
+            }
+            assert.deepStrictEqual(d.restored.map((i) => i.id), [flap], 'the relisted job is restored');
+
+            // It expires again before the next read: that card must be withdrawn, not left for good.
+            await setExpired(flap, true);
+            clock += 60 * 60_000;
+            d = await feed();
+            assert.ok(d.withdrawn.some((w) => w.id === flap), `its second expiry is announced: ${JSON.stringify(d.withdrawn)}`);
+            assert.ok(!d.restored.some((i) => i.id === flap));
+        });
     } finally {
         await t.close();
     }
