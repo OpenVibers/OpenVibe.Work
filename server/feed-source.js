@@ -14,9 +14,10 @@
  * the feed untouched; it is never withdrawn. Every item actually served is recorded in the internal
  * `work_feed_publications` table (listing id only, never content). A later response includes
  * `withdrawn: [{ type: 'job', id }]` for each previously-served listing that is no longer live (expired, removed or
- * past its deadline), covering the oldest/newest edge, the last item, an empty feed, rows beyond the page limit and
- * ETag/304 refreshes. If a previously-withdrawn listing becomes live again, its durable receipt is kept across every
- * reader and write retry, and it is returned in `restored: [item]` with its original publication timestamp whenever
+ * past its deadline) and left within the last WITHDRAWN_DAYS (named on every read in that window, then dropped),
+ * covering the oldest/newest edge, the last item, an empty feed, rows beyond the page limit and ETag/304 refreshes.
+ * If a previously-withdrawn listing becomes live again, its durable receipt is kept across every reader and write
+ * retry, and it is returned in `restored: [item]` with its original publication timestamp whenever
  * it is outside the current page so Network can restore its card in place.
  * Withdrawal always wins over items/restored before serialization and the ETag, so a racing state change can never
  * leave the same listing in both lists.
@@ -35,21 +36,31 @@ const MAX_LIMIT = 100;
 const TYPE = 'job';
 const ID_RE = /^[A-Za-z0-9._:~-]{1,160}$/;
 
+// How long a withdrawal is announced after the listing left. Expired listings are kept forever and every listing is
+// tracked, so without a bound every listing that ever expired would be named in every answer (about 500 a day) and
+// Network would delete each one again on every changed read. A week covers Network missing reads for days.
+const WITHDRAWN_DAYS = 7;
+// A tracked listing that is live again starts a fresh withdrawal window when it next leaves.
+const LIVE_AGAIN_SQL = `UPDATE work_feed_publications p
+    SET withdrawn_at = NULL
+    FROM work_listings l
+    WHERE l.id = p.source_id AND l.expired = false AND p.withdrawn_at IS NOT NULL`;
 // One statement derives the dead set and persists its withdrawal receipt, so an expiry that lands during this
 // request cannot be announced without also recording withdrawn=true (and therefore remaining restorable later).
+// $1 is now (a listing leaving now starts its window), $2 the oldest withdrawal still announced.
 const WITHDRAWN_SQL = `WITH dead AS (
-    SELECT p.source_id
+    SELECT p.source_id, p.withdrawn_at
     FROM work_feed_publications p
     LEFT JOIN work_listings l
       ON l.id = p.source_id AND l.expired = false
     WHERE l.id IS NULL
 ), marked AS (
     UPDATE work_feed_publications p
-    SET withdrawn = true
+    SET withdrawn = true, withdrawn_at = $1
     FROM dead d
-    WHERE p.source_id = d.source_id AND p.withdrawn = false
+    WHERE p.source_id = d.source_id AND p.withdrawn_at IS NULL
 )
-SELECT source_id FROM dead ORDER BY source_id ASC`;
+SELECT source_id FROM dead WHERE withdrawn_at IS NULL OR withdrawn_at >= $2 ORDER BY source_id ASC`;
 // A restoration receipt is never cleared by a GET: Network may fail its write/rollback after this response, and a
 // later opening can move a formerly-served row below the page. While the listing stays live, `withdrawn=true`
 // keeps it available in `restored` whenever it is outside the page; expiry marks the same row withdrawn again.
@@ -147,7 +158,9 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
                 [page.map((it) => it.id), page.map((it) => it.at)],
             );
         }
-        const rows = await s.db.many(WITHDRAWN_SQL);
+        await s.db.query(LIVE_AGAIN_SQL);
+        const nowMs = typeof s.now === 'function' ? s.now() : Date.now();
+        const rows = await s.db.many(WITHDRAWN_SQL, [new Date(nowMs).toISOString(), new Date(nowMs - WITHDRAWN_DAYS * 86_400_000).toISOString()]);
         const withdrawn = (Array.isArray(rows) ? rows : [])
             .map((r) => ({ id: String(r.source_id), type: TYPE }))
             .filter((w) => ID_RE.test(w.id));
@@ -225,4 +238,4 @@ function createWorkFeedHandler({ s, origin = ORIGIN, site = SITE, siteName = SIT
     };
 }
 
-module.exports = { list, serve, itemOf, createWorkFeedHandler, SITE, SITE_NAME, ORIGIN, FEED_PATH };
+module.exports = { list, serve, itemOf, createWorkFeedHandler, SITE, SITE_NAME, ORIGIN, FEED_PATH, WITHDRAWN_DAYS };
