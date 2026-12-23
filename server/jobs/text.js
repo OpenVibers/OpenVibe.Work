@@ -80,13 +80,41 @@ function stripHtml(html) {
     return s.replace(/\s+/g, ' ').replace(/ ([.,])(?=\s|$)/g, '$1').trim();
 }
 
+/**
+ * The first `n` UTF-16 units of `t`, never ending inside a character: not half of an emoji's surrogate pair, and not a
+ * letter without the accent or variation selector that follows it. Text with no space to cut on (Japanese, a run of
+ * emoji) reaches this cut, and half a pair is not valid Unicode: a feed reader shows a replacement box.
+ */
+function cutWhole(t, n) {
+    let cut = t.slice(0, n);
+    while (cut && (/[\uD800-\uDBFF]$/.test(cut) || /^\p{M}/u.test(t.slice(cut.length)))) cut = cut.slice(0, -1);
+    return cut;
+}
+
+/** Cut on a word when one is near, else on a whole character, without trailing punctuation. */
+const cutOnWord = (cut, max) => {
+    const at = cut.lastIndexOf(' ');
+    return (at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—…]+$/, '');
+};
+
 /** The excerpt: the first ~300 characters of the plain text, cut on a word, with a trailing ellipsis. */
 function excerpt(html, max = EXCERPT_CHARS) {
     const text = stripHtml(html);
     if (text.length <= max) return text;
-    const cut = text.slice(0, max);
-    const at = cut.lastIndexOf(' ');
-    return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—]+$/, '')}…`;
+    return `${cutOnWord(cutWhole(text, max), max)}…`;
 }
 
-module.exports = { stripHtml, excerpt, repairText, EXCERPT_CHARS };
+/**
+ * Plain text in at most `max` UTF-16 units (what JSON and the shared feed checks count), "…" included when it is cut:
+ * whitespace collapsed, a lone surrogate dropped, cut on a word or a whole character, so a cut never looks complete.
+ */
+function clip(value, max) {
+    const t = String(value == null ? '' : value)
+        .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+        .replace(/\s+/g, ' ').trim();
+    if (t.length <= max) return t;
+    if (max < 2) return '';
+    return `${cutOnWord(cutWhole(t, max - 1), max)}…`;
+}
+
+module.exports = { stripHtml, excerpt, clip, repairText, EXCERPT_CHARS };

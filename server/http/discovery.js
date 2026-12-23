@@ -19,6 +19,7 @@ const companies = require('../jobs/companies');
 const landing = require('../jobs/landing');
 const sources = require('../jobs/sources');
 const listing = require('../render/listing');
+const { clip } = require('../jobs/text');
 
 const SITE_NAME = 'OpenVibe.Work';
 const DESCRIPTION = 'OpenVibe.Work — Find work on open job boards. Every listing names its source; searchable and free to read, no account needed.';
@@ -89,13 +90,12 @@ function createDiscoveryRoutes(ctx) {
             const l = listing.meta(row);
             const url = abs(`/jobs/${row.id}`);
             const source = sources.byId(row.source);
-            const where = [listing.placeOf(l), l.remote && !/remote/i.test(String(l.location || '')) ? 'Remote' : '', listing.jobTypeLabel(l.job_type)].filter(Boolean).join(' · ');
             const at = isoOf(l.posted_at) || isoOf(row.first_seen_at) || isoOf(row.fetched_at) || isoOf(row.sort_at);
             return {
-                title: listing.fullTitle(l).slice(0, 160),
+                title: clip(listing.fullTitle(l), 160),
                 link: url,
                 guid: url,
-                description: [where, listing.plainExcerpt(row).slice(0, 300), source ? `Listing from ${source.name}` : ''].filter(Boolean).join(' — ').slice(0, 500),
+                description: listing.feedLine(row, { source, max: 500 }),
                 ...(at ? { published: at, updated: at } : {}),
             };
         });

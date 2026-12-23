@@ -17,9 +17,11 @@ const { html, badge } = require('./html');
 function placeOf(l) {
     const loc = String(l.location || '');
     if (!l.remote) return loc;
-    return loc.replace(/\bremote\b/ig, '').replace(/\(\s*\)/g, '').replace(/\s*[,;·|\/–—-]\s*(?=[,;·|\/–—-]|$)/g, '').replace(/^[\s,;·|\/–—:-]+|[\s,;·|\/–—:-]+$/g, '').replace(/\s+([,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+    return loc.replace(/\bremote\b/ig, '').replace(/\(\s*\)/g, '').replace(/\s*[,;·|\/–—-]\s*(?=[,;·|\/–—-]|$)/g, '').replace(/^[\s,;·|\/–—:-]+|[\s,;·|\/–—:-]+$/g, '').replace(/\s+([,;])/g, '$1').replace(/\s{2,}/g, ' ').trim()
+        // "Remote (EU)" leaves the region in its brackets; it is the place now, so it is said plainly ("EU").
+        .replace(/^\(([^()]+)\)$/, '$1').trim();
 }
-const { stripHtml, repairText } = require('../jobs/text');
+const { stripHtml, repairText, clip } = require('../jobs/text');
 const jobTypes = require('../jobs/job-types');
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -187,5 +189,21 @@ function jobPosting(row, { siteUrl }) {
 /** The excerpt as plain text, for the meta description and the API. */
 const plainExcerpt = (row) => stripHtml(row.excerpt || '');
 
+/**
+ * A listing as one plain line for a feed (Network's feed, RSS/Atom/JSON Feed and a search's Atom): where it is, its
+ * type, the pay labelled as pay in the board's words (never a bare figure), the excerpt, and the board named last.
+ * Within `max` the excerpt gives way first, and the board's name always stays: a cut ends in "…" on a whole character.
+ */
+function feedLine(row, { source, company = false, max = 500 } = {}) {
+    const l = meta(row);
+    const lead = clip([company ? l.company : '', placeOf(l), l.remote ? 'Remote' : '', jobTypeLabel(l.job_type), l.salary ? `Salary: ${l.salary}` : '']
+        .map((p) => clip(p, 160)).filter(Boolean).join(' · '), Math.floor(max / 2));
+    const name = clip((source && source.name) || l.source, 60);
+    const tail = name ? `Listing from ${name}` : '';
+    const room = max - lead.length - tail.length - 6;
+    const text = room >= 20 ? clip(plainExcerpt(row), room) : '';
+    return [lead, text, tail].filter(Boolean).join(' — ');
+}
+
 module.exports = {
-    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, meta, salaryLine, jobTypeLabel, placeOf };
+    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, feedLine, meta, salaryLine, jobTypeLabel, placeOf };

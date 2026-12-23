@@ -299,11 +299,10 @@ ${raw(foldBlock({
         const entries = p.rows.map((row) => {
             const l = listing.meta(row);
             const at = isoOf(l.posted_at) || isoOf(row.fetched_at) || new Date().toISOString();
-            const where = [l.location, l.remote && !saysRemote(l.location) ? 'Remote' : '', listing.jobTypeLabel(l.job_type)].filter(Boolean).join(' · ');
             return `<entry><id>${xml(`${config.baseUrl}/jobs/${row.id}`)}</id><title>${xml(listing.fullTitle(l))}</title>`
                 + `<link rel="alternate" type="text/html" href="${xml(`${config.baseUrl}/jobs/${row.id}`)}"/><updated>${at}</updated>`
                 + `<author><name>${xml(sourceOf(row).name)}</name></author>`
-                + `<summary>${xml([where, listing.plainExcerpt(row).slice(0, 300)].filter(Boolean).join(' — '))}</summary></entry>`;
+                + `<summary>${xml(listing.feedLine(row, { source: sourceOf(row), max: 500 }))}</summary></entry>`;
         });
         const updated = p.rows.length ? (isoOf(listing.meta(p.rows[0]).posted_at) || isoOf(p.rows[0].fetched_at)) : null;
         res.set('Cache-Control', 'public, max-age=300');
