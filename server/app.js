@@ -49,7 +49,7 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
 const { createHttpTelemetry } = require('openvibe-sdk/service');
 const { createPgTelemetrySink } = require('openvibe-sdk/telemetry');
-const { createAnalyticsCollector } = require('./analytics');
+const { forService } = require('openvibe-sdk/analytics');
 
 /**
  * opts: config, store, now (clock), fetchImpl (Network), log, limitsNow, callerLimits (false: count nobody,
@@ -81,13 +81,16 @@ async function createApp(opts = {}) {
     const ctx = { config, s, keys, sso, principal, settings, log };
 
     const app = express();
-    // Analytics P1 (plan-analytics-1219): one bounded event per finished request, env-gated and inert when
-    // unconfigured. Mounted before /openapi.json and every router so public API docs, mounted API prefixes and
-    // page routes are all counted with their full static templates.
-    const collector = opts.analytics !== undefined ? opts.analytics : createAnalyticsCollector({ env: opts.env || process.env, config, fetchImpl, log });
-    ctx.analytics = collector;
-    app.locals.analytics = collector;
-    if (collector) app.use(collector);
+    // Request analytics (openvibe-sdk/analytics forService): one event per finished request, off unless
+    // ANALYTICS_INGEST_URL is set and never in a restore drill. Mounted before every route so each one is counted;
+    // `mounts` are the prefixes routers sit at, so their labels keep them (/api/v1/jobs/:id, /auth/me).
+    const traffic = forService({
+        service: 'OpenVibe.Work', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        mounts: ['/api/v1', '/auth'], drill: config.drill, env: opts.env || process.env, log,
+    });
+    ctx.traffic = traffic;
+    if (traffic) app.use(traffic);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
