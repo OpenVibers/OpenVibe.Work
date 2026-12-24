@@ -10,7 +10,7 @@ process.env.WORK_API_RATE_LIMIT_PER_MIN = process.env.WORK_API_RATE_LIMIT_PER_MI
  *   const t = await boot();
  *   t.get(path, { as: user, bearer, json, form, headers, method, cookie })
  *   t.signIn(user) → cookie header value (work_at = a Network user token, as after /auth/callback)
- *   t.boards (the stand-in job boards: state, add, requests), t.logs(), t.dbDump()
+ *   t.boards (the stand-in job boards: state, add, requests), t.app (the Express app), t.logs(), t.dbDump()
  *
  * The three job-board base URLs always point at the stand-in (test/helpers/boards.js), so an ingest run in a test
  * never touches the internet. The ingest itself is off unless a test asks for it: it runs when a test calls
@@ -27,7 +27,9 @@ for (const m of ['log', 'info', 'warn', 'error']) {
 }
 
 async function boot(opts = {}) {
-    const network = await startNetwork(opts.network || {});
+    // The mock Network knows the client secret the site boots with, so a test that plants its own still signs in.
+    const secret = opts.env && opts.env.OV_OAUTH_CLIENT_SECRET;
+    const network = await startNetwork({ ...(secret ? { clientSecret: secret } : {}), ...(opts.network || {}) });
     const boards = await startBoards();
     const env = {
         NODE_ENV: 'test', PORT: '0', BASE_URL: 'https://openvibe.work', TRUST_PROXY: '1',
@@ -73,7 +75,7 @@ async function boot(opts = {}) {
     }
 
     const t = {
-        base, network, boards, config, ctx: built.ctx, get, signIn, dbDump,
+        base, network, boards, config, app: built.app, ctx: built.ctx, get, signIn, dbDump,
         logs: () => captured.join('\n'),
         async close() {
             built.ctx.ingest.stop();

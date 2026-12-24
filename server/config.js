@@ -97,6 +97,8 @@ function load(env = process.env) {
         // IndexNow (openvibe-shared/indexnow): with a key, search engines hear about each listing an ingest run
         // adds (and the sitemap) in one batched POST; unset → off.
         indexnow: { key: String(env.INDEXNOW_KEY || '').trim() },
+        // A restore drill (WORK_DRILL=1) sends nothing out: request analytics stays off.
+        drill: /^(1|true|yes|on)$/i.test(String(env.WORK_DRILL || '')),
         ingest: {
             enabled: String(env.WORK_INGEST || '').toLowerCase() === 'on',
             intervalMs: Math.max(1, num(env.WORK_INGEST_INTERVAL_HOURS, 6)) * 3_600_000,

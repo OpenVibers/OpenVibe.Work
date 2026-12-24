@@ -11,6 +11,7 @@
 const crypto = require('crypto');
 const places = require('./places');
 const jobTypes = require('./job-types');
+const pay = require('./pay');
 
 const PAGE_SIZE = 30;
 const MAX_PAGE = 100;
@@ -104,6 +105,9 @@ function toWire(row, { source } = {}) {
         job_types: jobTypes.mapTypes(row.job_type),
         job_type_label: jobTypes.labelText(row.job_type) || null,
         salary: row.salary || null,
+        // `salary` is the board's field as it came. `pay` is what the pages show: its text, whether it is quoted from the
+        // board's field or the listing's own text (null: neither states one), and the board's figure when they differ.
+        pay: pay.payWire(row),
         excerpt: row.excerpt,
         posted_at: row.posted_at || null,
         fetched_at: row.fetched_at,

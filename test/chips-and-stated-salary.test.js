@@ -17,5 +17,7 @@ assert.strictEqual(line('Salary: £30k - £35k plus pension.'), "Salary: £30k -
 assert.strictEqual(line('Rate of €450 a day, 6 months.'), "Salary: €450 a day (from the listing's text)");
 assert.strictEqual(line('Raised $20 million in funding last year.'), 'Salary not listed by the employer', 'money that is not pay');
 assert.strictEqual(line('Competitive pay and benefits.'), 'Salary not listed by the employer');
-assert.strictEqual(line('Salary up to £85,000', '£70,000 - £80,000'), 'Salary: £70,000 - £80,000', 'the board\'s own field wins');
+// Plan card 94: a board figure the text disputes no longer wins; the text's figure is shown and the board's beside it.
+assert.strictEqual(line('Salary up to £85,000', '£70,000 - £80,000'), "Salary: up to £85,000 (from the listing's text; the board says £70,000 - £80,000, which does not match)");
+assert.strictEqual(line('Salary up to £80k', '£70,000 - £80,000'), 'Salary: £70,000 - £80,000', 'a board field the text agrees with wins');
 console.log('chips-and-stated-salary: counts spaced, a stated salary quoted');
