@@ -185,14 +185,28 @@ function jobPosting(row, { siteUrl }) {
 const plainExcerpt = (row) => stripHtml(row.excerpt || '');
 
 /**
+ * The pay as plain words for a feed, decided by server/jobs/pay.js as on the card and the listing's page: the board's
+ * figure only when the listing's text does not dispute it, else the text's words, marked so, with the board's beside.
+ */
+function feedPay(row) {
+    const p = pay.payOf(row);
+    if (!p.source) return '';
+    const text = clip(repairText(p.text), 60);
+    if (p.source !== 'listing_text') return `Salary: ${text}`;
+    const board = p.board ? `; the board says ${clip(repairText(p.board), 60)}${p.conflict ? ', which does not match' : ''}` : '';
+    return `Salary: ${text} (from the listing's text${board})`;
+}
+
+/**
  * A listing as one plain line for a feed (Network's feed, RSS/Atom/JSON Feed and a search's Atom): where it is, its
- * type, the pay labelled as pay in the board's words (never a bare figure), the excerpt, and the board named last.
+ * type, the pay labelled as pay and said as the listing's page says it (never a bare figure), the excerpt, and the
+ * board named last.
  * Within `max` the excerpt gives way first, and the board's name always stays: a cut ends in "…" on a whole character.
  */
 function feedLine(row, { source, company = false, max = 500 } = {}) {
     const l = meta(row);
-    const lead = clip([company ? l.company : '', placeOf(l), l.remote ? 'Remote' : '', jobTypeLabel(l.job_type), l.salary ? `Salary: ${l.salary}` : '']
-        .map((p) => clip(p, 160)).filter(Boolean).join(' · '), Math.floor(max / 2));
+    const lead = clip([...[company ? l.company : '', placeOf(l), l.remote ? 'Remote' : '', jobTypeLabel(l.job_type)].map((p) => clip(p, 160)), feedPay(row)]
+        .filter(Boolean).join(' · '), Math.floor(max / 2));
     const name = clip((source && source.name) || l.source, 60);
     const tail = name ? `Listing from ${name}` : '';
     const room = max - lead.length - tail.length - 6;

@@ -81,14 +81,19 @@ function stripHtml(html) {
 }
 
 /**
- * The first `n` UTF-16 units of `t`, never ending inside a character: not half of an emoji's surrogate pair, and not a
- * letter without the accent or variation selector that follows it. Text with no space to cut on (Japanese, a run of
- * emoji) reaches this cut, and half a pair is not valid Unicode: a feed reader shows a replacement box.
+ * The first `n` UTF-16 units of `t`, never ending inside a character as a reader sees it (a grapheme): not half of an
+ * emoji's surrogate pair, not a letter without its accent, not one half of a flag, a family emoji without its last
+ * member, a thumb without its skin tone or a Hangul syllable without its final jamo. Text with no space to cut on
+ * (Japanese, a run of emoji) reaches this cut, and a reader shows a broken piece as a box or as another emoji.
  */
+const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' });
 function cutWhole(t, n) {
-    let cut = t.slice(0, n);
-    while (cut && (/[\uD800-\uDBFF]$/.test(cut) || /^\p{M}/u.test(t.slice(cut.length)))) cut = cut.slice(0, -1);
-    return cut;
+    let end = 0;
+    for (const { index, segment } of GRAPHEMES.segment(t)) {
+        if (index + segment.length > n) break;
+        end = index + segment.length;
+    }
+    return t.slice(0, end);
 }
 
 /** Cut on a word when one is near, else on a whole character, without trailing punctuation. */

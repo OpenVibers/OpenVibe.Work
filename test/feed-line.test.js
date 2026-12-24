@@ -12,6 +12,17 @@ const listing = require('../server/render/listing');
 const jid = (n) => `job_${String(n).padStart(26, '0')}`;
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const EMOJI = '\u{1F600}';
+// Characters made of more than one code point: a flag (two regional indicators), a family (three people joined by
+// ZWJ), a thumb with its skin tone, a Hangul syllable written as three jamo.
+const MULTI = { flag: '\u{1F1EC}\u{1F1E7}', family: '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', skin: '\u{1F44D}\u{1F3FD}', hangul: '\u1100\u1161\u11A8' };
+const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' });
+/** `cut` (without its "…") is `full` up to a grapheme boundary. */
+const onWhole = (full, cut) => {
+    const body = cut.replace(/…$/, '');
+    let at = 0;
+    for (const { segment } of GRAPHEMES.segment(full)) { if (at >= body.length) break; at += segment.length; }
+    return at === body.length && full.startsWith(body);
+};
 
 (async () => {
     await check('a cut never ends inside a character, and says it was cut', async () => {
@@ -25,6 +36,30 @@ const EMOJI = '\u{1F600}';
         assert.ok(!LONE.test(e) && e.endsWith('…'), 'the stored excerpt is cut on a whole character too');
         assert.strictEqual(clip(`${'e'.repeat(9)}e\u0301x`, 11), `${'e'.repeat(9)}…`, 'an accent is not split from its letter');
         assert.strictEqual(clip('short', 10), 'short', 'text that fits is unchanged');
+    });
+
+    await check('a cut never splits a character made of several code points', async () => {
+        for (const [name, ch] of Object.entries(MULTI)) {
+            const run = `a${ch.repeat(80)}`;
+            for (let n = 3; n <= 60; n++) {
+                const c = clip(run, n);
+                assert.ok(c.length <= n && c.endsWith('…'), `${name}: clip(${n}) fits and ends in …`);
+                assert.ok(onWhole(run, c), `${name}: clip(${n}) ends on a whole character: ${JSON.stringify(c.slice(-6))}`);
+            }
+            const long = `x${ch.repeat(200)}`;
+            assert.ok(onWhole(long, excerpt(`<p>${long}</p>`)), `${name}: the stored excerpt ends on a whole character`);
+        }
+    });
+
+    await check('the pay in a feed is the one the listing page shows', async () => {
+        const row = { id: jid(8), source: 'remotive', title: 'T', company: 'C', location: 'London', remote: false, job_type: 'full_time', salary: '£70,000 - £80,000', excerpt: 'Salary up to £85,000 DOE. Great team.' };
+        const line = listing.feedLine(row, { source: { name: 'Remotive' } });
+        assert.ok(line.includes("Salary: up to £85,000 DOE (from the listing's text; the board says £70,000 - £80,000, which does not match)"), line);
+        assert.ok(!line.includes('Salary: £70,000'), `the disputed board figure is not given as the pay: ${line}`);
+        const textOnly = listing.feedLine({ ...row, salary: '' }, { source: { name: 'Remotive' } });
+        assert.ok(textOnly.includes("Salary: up to £85,000 DOE (from the listing's text)"), textOnly);
+        const agreed = listing.feedLine({ ...row, excerpt: 'Salary £80,000. Great team.' }, { source: { name: 'Remotive' } });
+        assert.ok(agreed.includes('Salary: £70,000 - £80,000 —'), `a figure the text agrees with stays the board's: ${agreed}`);
     });
 
     await check('the board stays named when the rest is long', async () => {
@@ -51,6 +86,9 @@ const EMOJI = '\u{1F600}';
         const paid = await add(1, { title: 'Platform Engineer', company: 'Meridian Rail', location: 'Remote (EU)', remote: true, salary: '€70,000 – €85,000', excerpt: 'Run the platform.' });
         const unpaid = await add(2, { title: 'Writer', company: 'Longform', location: 'Leeds', remote: false, salary: '', excerpt: 'Write long things.' });
         const emoji = await add(3, { title: 'Emoji Wrangler', company: 'Smile Co', location: 'Tokyo', remote: false, salary: '', excerpt: `x${EMOJI.repeat(300)}` });
+        const flags = `x${MULTI.flag.repeat(150)}`;
+        const flagged = await add(4, { title: 'Flag Collector', company: 'Vexillo', location: 'Oslo', remote: false, salary: '', excerpt: flags });
+        const disputed = await add(5, { title: 'Analyst', company: 'Ledger', location: 'Leeds', remote: false, salary: '£70,000 - £80,000', excerpt: 'Salary up to £85,000 DOE. Great team.' });
 
         const outputs = {
             'network feed': async () => {
@@ -68,7 +106,7 @@ const EMOJI = '\u{1F600}';
                 assert.strictEqual(r.status, 200, r.text);
                 assert.ok(!r.text.includes('\uFFFD'), `${path}: no replacement character`);
                 const out = {};
-                for (const m of r.text.matchAll(/\/jobs\/(job_[0-9a-z]{26})[\s\S]*?<(?:description|summary)>([^<]*)</g)) out[m[1]] = m[2].replace(/&amp;/g, '&');
+                for (const m of r.text.matchAll(/\/jobs\/(job_[0-9a-z]{26})[\s\S]*?<(?:description|summary)>([^<]*)</g)) out[m[1]] = m[2].replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
                 return out;
             },
             Atom: async () => outputs.RSS('/feed.atom'),
@@ -85,6 +123,9 @@ const EMOJI = '\u{1F600}';
                 assert.ok(text[unpaid].includes('Leeds') && text[unpaid].endsWith('Listing from Remotive'));
                 assert.ok(!LONE.test(text[emoji]) && !text[emoji].includes('\uFFFD'), `${name}: no half emoji`);
                 assert.ok(text[emoji].length <= 500 && text[emoji].includes('… — Listing from Remotive'), `${name}: cut, marked and named: ${text[emoji].slice(-40)}`);
+                const cutFlags = text[flagged].split(' — ')[1];
+                assert.ok(cutFlags && cutFlags.endsWith('…') && onWhole(flags, cutFlags), `${name}: no half flag: ${JSON.stringify((cutFlags || '').slice(-6))}`);
+                assert.ok(text[disputed].includes("Salary: up to £85,000 DOE (from the listing's text; the board says £70,000 - £80,000, which does not match)"), `${name}: the disputed pay as the page says it: ${text[disputed]}`);
             });
         }
     } finally {
