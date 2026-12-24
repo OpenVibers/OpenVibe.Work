@@ -26,7 +26,8 @@ const crypto = require('crypto');
 const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
 const store = require('./jobs/store');
 const listing = require('./render/listing');
-const { stripHtml } = require('./jobs/text');
+const sources = require('./jobs/sources');
+const { stripHtml, clip } = require('./jobs/text');
 
 const SITE = 'work';
 const SITE_NAME = 'Work';
@@ -65,13 +66,13 @@ SELECT source_id FROM dead WHERE withdrawn_at IS NULL OR withdrawn_at >= $2 ORDE
 // A restoration receipt is never cleared by a GET: Network may fail its write/rollback after this response, and a
 // later opening can move a formerly-served row below the page. While the listing stays live, `withdrawn=true`
 // keeps it available in `restored` whenever it is outside the page; expiry marks the same row withdrawn again.
-const RESTORED_SQL = `SELECT l.id, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
+const RESTORED_SQL = `SELECT l.id, l.source, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
            l.posted_at, l.first_seen_at, p.occurred_at AS feed_occurred_at
     FROM work_feed_publications p
     JOIN work_listings l ON l.id = p.source_id
     WHERE p.withdrawn = true AND l.expired = false`;
 
-const clean = (v, n) => stripHtml(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+const clean = (v, n) => clip(stripHtml(v == null ? '' : v), n);
 const isoOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
 
 /** One work_listings row → one feed item, or null when it has no usable time or title. */
@@ -82,19 +83,7 @@ function itemOf(row) {
     const l = listing.meta(row);
     const title = clean(l.title, 300);
     if (!title) return null;
-    const parts = [];
-    const company = clean(l.company, 160);
-    if (company) parts.push(company);
-    const place = clean(listing.placeOf(l), 120);
-    if (place) parts.push(place);
-    if (l.remote) parts.push('Remote');
-    const type = clean(listing.jobTypeLabel(l.job_type), 80);
-    if (type) parts.push(type);
-    const salary = clean(l.salary, 120);
-    if (salary) parts.push(salary);
-    const excerpt = clean(listing.plainExcerpt(row), 300);
-    if (excerpt) parts.push(excerpt);
-    const text = parts.join(' · ').slice(0, 500).trim();
+    const text = listing.feedLine(row, { source: sources.byId(row.source), company: true, max: 500 });
     return {
         id: row.id,
         type: TYPE,

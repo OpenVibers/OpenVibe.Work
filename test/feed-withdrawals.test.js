@@ -130,6 +130,8 @@ const withType = (list) => list.map((entry) => ({ id: entry.id, type: 'job' }));
             assert.strictEqual(restoredItem.url, `${ORIGIN}/jobs/${encodeURIComponent(middle)}`);
             assert.ok(restoredItem.text.includes('Middle Co'));
             assert.ok(restoredItem.text.includes('€110,000'), 'restored card keeps the salary');
+            assert.ok(restoredItem.text.includes('Salary: €110,000'), 'the restored card says the figure is the pay');
+            assert.ok(restoredItem.text.endsWith('Listing from Remotive'), 'the restored card names its board, as a served one does');
             assert.deepStrictEqual(normaliseItem(restoredItem, { origin: ORIGIN }), restoredItem);
             assert.deepStrictEqual(restoredBody.items.map((i) => i.id), [newest]);
             assert.ok(!restoredResponse.text.includes('Older live Role'), 'still-active history outside the page is not restored again');

@@ -17,9 +17,11 @@ const { html, badge } = require('./html');
 function placeOf(l) {
     const loc = String(l.location || '');
     if (!l.remote) return loc;
-    return loc.replace(/\bremote\b/ig, '').replace(/\(\s*\)/g, '').replace(/\s*[,;·|\/–—-]\s*(?=[,;·|\/–—-]|$)/g, '').replace(/^[\s,;·|\/–—:-]+|[\s,;·|\/–—:-]+$/g, '').replace(/\s+([,;])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+    return loc.replace(/\bremote\b/ig, '').replace(/\(\s*\)/g, '').replace(/\s*[,;·|\/–—-]\s*(?=[,;·|\/–—-]|$)/g, '').replace(/^[\s,;·|\/–—:-]+|[\s,;·|\/–—:-]+$/g, '').replace(/\s+([,;])/g, '$1').replace(/\s{2,}/g, ' ').trim()
+        // "Remote (EU)" leaves the region in its brackets; it is the place now, so it is said plainly ("EU").
+        .replace(/^\(([^()]+)\)$/, '$1').trim();
 }
-const { stripHtml, repairText } = require('../jobs/text');
+const { stripHtml, repairText, clip } = require('../jobs/text');
 const jobTypes = require('../jobs/job-types');
 const pay = require('../jobs/pay');
 
@@ -182,5 +184,35 @@ function jobPosting(row, { siteUrl }) {
 /** The excerpt as plain text, for the meta description and the API. */
 const plainExcerpt = (row) => stripHtml(row.excerpt || '');
 
+/**
+ * The pay as plain words for a feed, decided by server/jobs/pay.js as on the card and the listing's page: the board's
+ * figure only when the listing's text does not dispute it, else the text's words, marked so, with the board's beside.
+ */
+function feedPay(row) {
+    const p = pay.payOf(row);
+    if (!p.source) return '';
+    const text = clip(repairText(p.text), 60);
+    if (p.source !== 'listing_text') return `Salary: ${text}`;
+    const board = p.board ? `; the board says ${clip(repairText(p.board), 60)}${p.conflict ? ', which does not match' : ''}` : '';
+    return `Salary: ${text} (from the listing's text${board})`;
+}
+
+/**
+ * A listing as one plain line for a feed (Network's feed, RSS/Atom/JSON Feed and a search's Atom): where it is, its
+ * type, the pay labelled as pay and said as the listing's page says it (never a bare figure), the excerpt, and the
+ * board named last.
+ * Within `max` the excerpt gives way first, and the board's name always stays: a cut ends in "…" on a whole character.
+ */
+function feedLine(row, { source, company = false, max = 500 } = {}) {
+    const l = meta(row);
+    const lead = clip([...[company ? l.company : '', placeOf(l), l.remote ? 'Remote' : '', jobTypeLabel(l.job_type)].map((p) => clip(p, 160)), feedPay(row)]
+        .filter(Boolean).join(' · '), Math.floor(max / 2));
+    const name = clip((source && source.name) || l.source, 60);
+    const tail = name ? `Listing from ${name}` : '';
+    const room = max - lead.length - tail.length - 6;
+    const text = room >= 20 ? clip(plainExcerpt(row), room) : '';
+    return [lead, text, tail].filter(Boolean).join(' — ');
+}
+
 module.exports = {
-    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, meta, salaryLine, jobTypeLabel, placeOf };
+    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, feedLine, meta, salaryLine, jobTypeLabel, placeOf };
