@@ -109,7 +109,16 @@ function sourceLink(row, source) {
  */
 function provenance(row, source) {
     const firstSeen = row.first_seen_at ? dateWords(row.first_seen_at) : '';
-    return html`<p class="job-provenance"><span class="muted">Listing from</span> ${sourceLink(row, source)}${row.posted_at ? html` <span class="muted">· posted ${dateWords(row.posted_at)}</span>` : ''}${firstSeen ? html` <span class="muted">· first seen ${firstSeen}</span>` : ''}</p>`;
+    return html`<p class="job-provenance"><span class="muted">Listing from</span> ${sourceLink(row, source)}${row.posted_at ? html` <span class="muted">· posted ${dateWords(row.posted_at)}</span>` : ''}${firstSeen ? html` <span class="muted">· first seen ${firstSeen}</span>` : ''}${viewRef(row) ? html` <span class="muted job-views" data-ov-view-count></span>` : ''}</p>`;
+}
+
+/**
+ * The listing's one name in OpenVibe.Media's view store (openvibe-shared/ov-views.js), the same on every site that
+ * shows it: work:job:<id>. A listing the board stopped showing is out of the search and is not counted (''), so its
+ * card and its page carry no ref and no number.
+ */
+function viewRef(row) {
+    return row && row.id && !row.expired ? `work:job:${row.id}` : '';
 }
 
 /** A company's initial on a tint picked from its name: the same company always gets the same tile. */
@@ -135,7 +144,7 @@ function repeatsChip(tag, l, typeText) {
 function listingItem(row, { source }) {
     const l = meta(row);
     const typeText = jobTypeLabel(l.job_type);
-    return html`<li class="job-item" id="${l.id}">
+    return html`<li class="job-item" id="${l.id}"${viewRef(row) ? html` data-ov-view="${viewRef(row)}"` : ''}>
 ${initialTile(l.company)}
 <div class="job-main">
 <h3 class="job-title"><a href="/jobs/${l.id}">${l.title}</a></h3>
@@ -215,4 +224,4 @@ function feedLine(row, { source, company = false, max = 500 } = {}) {
 }
 
 module.exports = {
-    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, feedLine, meta, salaryLine, jobTypeLabel, placeOf };
+    fullTitle, listingItem, listingList, sourceLink, provenance, jobPosting, dateWords, plainExcerpt, viewRef, feedLine, meta, salaryLine, jobTypeLabel, placeOf };
