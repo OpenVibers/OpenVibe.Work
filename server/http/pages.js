@@ -391,11 +391,13 @@ ${listing.listingList(near, { sourceOf })}</section>` : ''}
             title: listing.fullTitle(l),
             description: listing.plainExcerpt(row).slice(0, 300) || `${listing.fullTitle(l)}, from ${src.name}.`,
             crumbs: [{ label: 'Jobs', href: '/jobs' }, { label: l.title }],
+            // The page is opened (openvibe-shared 4.532.0 counts it once, also after a Boost move, and stops on leaving).
+            viewOpen: listing.viewRef(row),
             styles: [showcase.STYLESHEET, 'kit.css'], localStyles: ['css/home.css'],
             jsonLd: [listing.jobPosting(row, { siteUrl: config.baseUrl })],
             body: html`<article class="job">
 <h1>${l.title}</h1>
-<p class="job-meta"><span class="job-company">${companies.slugOf(row.company) ? html`<a href="/companies/${companies.slugOf(row.company)}">${l.company}</a>` : l.company}</span> · <span class="job-location">${l.location || 'Location not given'}</span>${l.remote && !saysRemote(l.location) ? ' · Remote' : ''}${jobTypeText ? html` · <span class="job-type">${jobTypeText}</span>` : ''}</p>
+<p class="job-meta"><span class="job-company">${companies.slugOf(row.company) ? html`<a href="/companies/${companies.slugOf(row.company)}">${l.company}</a>` : l.company}</span> · <span class="job-location">${l.location || 'Location not given'}</span>${l.remote && !saysRemote(l.location) ? ' · Remote' : ''}${jobTypeText ? html` · <span class="job-type">${jobTypeText}</span>` : ''}${listing.viewRef(row) ? html` <span class="job-views" data-ov-view-count="${listing.viewRef(row)}"></span>` : ''}</p>
 ${listing.salaryLine(row, { note: true })}
 ${l.tags.length ? html`<p class="job-chips">${l.tags.map((t) => html`<span class="chip chip-tag">${t}</span>`)}</p>` : ''}
 <section class="job-excerpt-block" aria-labelledby="h-excerpt"><h2 id="h-excerpt">Excerpt</h2>
