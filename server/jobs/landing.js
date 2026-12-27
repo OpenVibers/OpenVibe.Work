@@ -23,6 +23,7 @@
 const { placeOf, CITIES } = require('./places');
 const { slugOf } = require('./companies');
 const jobTypes = require('./job-types');
+const { figures } = require('./kept-figures');
 
 const MIN_ONE = 5;
 const MIN_CITY = 8;   // a city a board names a handful of times is often an office or a street
@@ -121,8 +122,8 @@ function citiesOf(location) {
 }
 
 // ── the index ───────────────────────────────────────────────
-const TTL_MS = Math.max(0, Number(process.env.WORK_LANDING_CACHE_MS || (process.env.NODE_ENV === 'production' ? 15 * 60_000 : 0)) || 0);
-const built = new WeakMap();   // store → { at, value, pending }
+// The full city/field catalogue was already cached for fifteen minutes; don't increase its background work.
+const INDEX_MS = Math.max(0, Number(process.env.WORK_LANDING_CACHE_MS || (process.env.NODE_ENV === 'production' ? 15 * 60_000 : 0)) || 0);
 const num = (v) => (v == null ? 0 : Number(v));
 
 async function build(s) {
@@ -174,14 +175,8 @@ async function build(s) {
 }
 
 /** The index, built once per window and shared; past the window the old one answers while the new one is read. */
-async function index(s, { now = Date.now } = {}) {
-    const hit = built.get(s);
-    if (hit && hit.value && now() - hit.at < TTL_MS) return hit.value;
-    if (hit && hit.pending) return hit.value && TTL_MS ? hit.value : hit.pending;
-    const entry = hit || { at: 0, value: null, pending: null };
-    built.set(s, entry);
-    entry.pending = build(s).then((value) => { entry.value = value; entry.at = now(); entry.pending = null; return value; }, (err) => { entry.pending = null; if (entry.value && TTL_MS) { entry.at = now() - TTL_MS + 60_000; return entry.value; } throw err; });
-    return entry.value && TTL_MS ? entry.value : entry.pending;
+async function index(s, { now = Date.now, ttlMs = INDEX_MS } = {}) {
+    return figures(s, 'landing:index', () => build(s), { now, ttlMs });
 }
 
 // ── one page ────────────────────────────────────────────────
@@ -255,21 +250,26 @@ function whereOf(sel) {
 }
 
 /** One page of it, newest first, and what can be said about the whole: new this week, remote, pay stated, who is hiring. */
-async function read(s, sel, { page = 1, now = Date.now() } = {}) {
+async function read(s, sel, { page = 1, now = Date.now(), ttlMs, clock = Date.now } = {}) {
     const { sql, args } = whereOf(sel);
     const week = new Date(now - 7 * 86400e3).toISOString();
+    // All pagination shares the figures for the same canonical SQL filters. Only the visible rows are always fresh.
+    // Sort each array for the key: the index's sets may arrive in a different order on a later build.
+    const key = JSON.stringify([sql, args.map(a => Array.isArray(a) ? [...a].sort() : a)]);
+    const options = { ttlMs, now: clock };
     const [rows, totals, hiring] = await Promise.all([
         s.db.many(`SELECT * FROM work_listings WHERE ${sql} ORDER BY sort_at DESC, id DESC LIMIT ${PER_PAGE} OFFSET ${(page - 1) * PER_PAGE}`, args),
-        s.db.maybe(`SELECT count(*) AS n, count(*) FILTER (WHERE remote) AS remote, count(*) FILTER (WHERE coalesce(salary, '') <> '') AS salaried,
-                           count(*) FILTER (WHERE first_seen_at > $${args.length + 1}) AS week, count(DISTINCT lower(company)) AS companies FROM work_listings WHERE ${sql}`, [...args, week]),
-        page > 1 ? [] : s.db.many(`SELECT mode() WITHIN GROUP (ORDER BY company) AS company, count(*) AS n FROM work_listings WHERE ${sql} AND coalesce(company, '') <> ''
-                                    GROUP BY lower(company) ORDER BY n DESC, 1 ASC LIMIT 10`, args),
+        figures(s, `landing:totals:${key}`, () => s.db.maybe(`SELECT count(*) AS n, count(*) FILTER (WHERE remote) AS remote, count(*) FILTER (WHERE coalesce(salary, '') <> '') AS salaried,
+                           count(*) FILTER (WHERE first_seen_at > $${args.length + 1}) AS week, count(DISTINCT lower(company)) AS companies FROM work_listings WHERE ${sql}`, [...args, week]), options),
+        page > 1 ? [] : figures(s, `landing:hiring:${key}`, () => s.db.many(`SELECT mode() WITHIN GROUP (ORDER BY company) AS company, count(*) AS n FROM work_listings WHERE ${sql} AND coalesce(company, '') <> ''
+                                    GROUP BY lower(company) ORDER BY n DESC, 1 ASC LIMIT 10`, args), options),
     ]);
     const count = num(totals && totals.n);
     return {
         rows, count, remote: num(totals && totals.remote), salaried: num(totals && totals.salaried), week: num(totals && totals.week), companies: num(totals && totals.companies),
         hiring: hiring.map((r) => ({ company: r.company, slug: slugOf(r.company), count: num(r.n) })),
-        pages: Math.min(MAX_PAGES, Math.max(1, Math.ceil(count / PER_PAGE))),
+        // Cached totals may lag behind a new live page. Never make its actual rows inaccessible.
+        pages: Math.min(MAX_PAGES, Math.max(rows.length ? page : 1, Math.ceil(count / PER_PAGE))),
     };
 }
 

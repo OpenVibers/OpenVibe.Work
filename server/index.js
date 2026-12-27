@@ -41,6 +41,9 @@ async function start() {
     ctx.ingest.start();
     // The cities, fields and types with a page of their own are counted now, not while the first visitor waits (about a second).
     require('./jobs/landing').index(ctx.s).catch((err) => console.warn('[Work] counting the job pages failed, the next visit tries again:', err.message));
+    const jobsStore = require('./jobs/store');
+    Promise.all([jobsStore.homeSummary(ctx.s), jobsStore.countsBySource(ctx.s, { kept: true })])
+        .catch((err) => console.warn('[Work] counting home figures failed, the next visit tries again:', err.message));
     ctx.fromSources.start();
     ctx.search.start();
 

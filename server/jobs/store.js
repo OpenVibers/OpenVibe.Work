@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const places = require('./places');
 const jobTypes = require('./job-types');
 const pay = require('./pay');
+const { figures } = require('./kept-figures');
 
 const PAGE_SIZE = 30;
 const MAX_PAGE = 100;
@@ -255,12 +256,15 @@ async function disclosureRate(s, { sample = 100 } = {}) {
 }
 
 /** How many live listings each source has, and when one was last seen — the home page's provenance line. */
-async function countsBySource(s) {
-    const rows = await s.db.many(
-        `SELECT source, count(*) AS n, max(last_seen_at) AS last_seen_at
-         FROM work_listings WHERE expired = false GROUP BY source`);
-    const out = new Map(rows.map((r) => [r.source, { count: num(r.n), last_seen_at: r.last_seen_at }]));
-    return out;
+async function countsBySource(s, { kept = false, ttlMs, now = Date.now } = {}) {
+    const read = async () => {
+        const rows = await s.db.many(
+            `SELECT source, count(*) AS n, max(last_seen_at) AS last_seen_at
+             FROM work_listings WHERE expired = false GROUP BY source`);
+        const out = new Map(rows.map((r) => [r.source, { count: num(r.n), last_seen_at: r.last_seen_at }]));
+        return out;
+    };
+    return kept ? figures(s, 'home:sources', read, { ttlMs, now }) : read();
 }
 
 /** The newest live listings; `remote: true` is the remote-only selection the home page shows. */
@@ -274,54 +278,50 @@ const listFeed = (s, limit = 50) => s.db.many(
             l.posted_at, l.first_seen_at, p.occurred_at AS feed_occurred_at
        FROM work_listings l
        LEFT JOIN work_feed_publications p ON p.source_id = l.id
-      WHERE l.expired = false ORDER BY COALESCE(p.occurred_at, l.sort_at) DESC, l.id DESC LIMIT $1`,
+      WHERE l.expired = false AND p.live = true ORDER BY p.occurred_at DESC, p.source_id DESC LIMIT $1`,
     [Math.min(100, Math.max(1, Number(limit) || 50))]);
 
 /**
  * What the home page shows about the whole board, from the live listings only: how many, how many are remote, how
  * many companies, how many arrived in the last day and week, the tags most listings carry, the places most listings
- * name and the companies with the most listings. Held for ten minutes per store (the ingest runs every few hours), so
- * a busy home page costs no aggregate query. A place's count is the same LIKE the location filter applies, so the
- * number on its link is the number the search finds.
+ * name and the companies with the most listings. Held for three minutes per production store; a stale value answers
+ * at once while one refresh runs. A place's count uses the same LIKE the location filter applies.
  */
-const SUMMARY_TTL_MS = 10 * 60 * 1000;
-const summaries = new WeakMap();
 const NOT_A_PLACE = /^(remote|remote job|anywhere|worldwide|hybrid|global|europe|emea|usa|united states|united kingdom|germany|france|uk)$/i;
-async function homeSummary(s, { now = Date.now(), tags = 12, places: placeCount = 12, companies = 12 } = {}) {
-    const hit = summaries.get(s);
-    if (hit && now - hit.at < SUMMARY_TTL_MS) return hit.value;
-    const iso = (ms) => new Date(ms).toISOString();
-    const totals = await s.db.maybe(
-        `SELECT count(*) AS total, count(*) FILTER (WHERE remote) AS remote, count(DISTINCT lower(company)) AS companies,
-                count(*) FILTER (WHERE first_seen_at > $1) AS day, count(*) FILTER (WHERE first_seen_at > $2) AS week,
-                count(*) FILTER (WHERE coalesce(salary, '') <> '') AS salaried
-           FROM work_listings WHERE expired = false`, [iso(now - 86400e3), iso(now - 7 * 86400e3)]);
-    const tagRows = await s.db.many(
-        `SELECT t, count(*) AS n FROM (SELECT lower(trim(unnest(string_to_array(tags, ',')))) AS t FROM work_listings WHERE expired = false) x
-          WHERE length(t) >= 3 AND t <> 'remote' GROUP BY t ORDER BY n DESC, t ASC LIMIT $1`, [tags]);
-    const placeGroups = (await s.db.many(
-        `SELECT trim(split_part(location, ',', 1)) AS p, count(*) AS n FROM work_listings
-          WHERE expired = false AND coalesce(location, '') <> '' GROUP BY 1 ORDER BY n DESC, p ASC LIMIT $1`, [placeCount * 4]))
-        .filter((r) => r.p && r.p.length >= 3 && r.p.length <= 40 && !NOT_A_PLACE.test(r.p) && !/remote|home ?office/i.test(r.p));
-    // One city once, however the boards spell it, counted with the patterns its link's search applies.
-    const placeNames = places.mergePlaces(placeGroups).map((r) => r.place).slice(0, placeCount);
-    const placeRows = [];
-    for (const p of placeNames) {
-        placeRows.push({ place: p, count: num(await s.db.value(`SELECT count(*) AS n FROM work_listings WHERE expired = false AND ${PARAM.location(1)}`, [places.patternsOf(p)])) });
-    }
-    placeRows.sort((a, b) => b.count - a.count || a.place.localeCompare(b.place));
-    const companyRows = await s.db.many(
-        `SELECT mode() WITHIN GROUP (ORDER BY company) AS company, count(*) AS n FROM work_listings
-          WHERE expired = false GROUP BY lower(company) ORDER BY n DESC, 1 ASC LIMIT $1`, [companies]);
-    const value = {
-        total: num(totals && totals.total), remote: num(totals && totals.remote), companies: num(totals && totals.companies),
-        day: num(totals && totals.day), week: num(totals && totals.week), salaried: num(totals && totals.salaried),
-        tags: tagRows.map((r) => ({ tag: r.t, count: num(r.n) })),
-        places: placeRows,
-        hiring: companyRows.map((r) => ({ company: r.company, count: num(r.n) })),
-    };
-    summaries.set(s, { at: now, value });
-    return value;
+async function homeSummary(s, { now = Date.now(), tags = 12, places: placeCount = 12, companies = 12, ttlMs, clock = Date.now } = {}) {
+    return figures(s, `home:${tags}:${placeCount}:${companies}`, async () => {
+        const iso = (ms) => new Date(ms).toISOString();
+        const totals = await s.db.maybe(
+            `SELECT count(*) AS total, count(*) FILTER (WHERE remote) AS remote, count(DISTINCT lower(company)) AS companies,
+                    count(*) FILTER (WHERE first_seen_at > $1) AS day, count(*) FILTER (WHERE first_seen_at > $2) AS week,
+                    count(*) FILTER (WHERE coalesce(salary, '') <> '') AS salaried
+               FROM work_listings WHERE expired = false`, [iso(now - 86400e3), iso(now - 7 * 86400e3)]);
+        const tagRows = await s.db.many(
+            `SELECT t, count(*) AS n FROM (SELECT lower(trim(unnest(string_to_array(tags, ',')))) AS t FROM work_listings WHERE expired = false) x
+              WHERE length(t) >= 3 AND t <> 'remote' GROUP BY t ORDER BY n DESC, t ASC LIMIT $1`, [tags]);
+        const placeGroups = (await s.db.many(
+            `SELECT trim(split_part(location, ',', 1)) AS p, count(*) AS n FROM work_listings
+              WHERE expired = false AND coalesce(location, '') <> '' GROUP BY 1 ORDER BY n DESC, p ASC LIMIT $1`, [placeCount * 4]))
+            .filter((r) => r.p && r.p.length >= 3 && r.p.length <= 40 && !NOT_A_PLACE.test(r.p) && !/remote|home ?office/i.test(r.p));
+        // One city once, however the boards spell it, counted with the patterns its link's search applies.
+        const placeNames = places.mergePlaces(placeGroups).map((r) => r.place).slice(0, placeCount);
+        const placeRows = [];
+        for (const p of placeNames) {
+            placeRows.push({ place: p, count: num(await s.db.value(`SELECT count(*) AS n FROM work_listings WHERE expired = false AND ${PARAM.location(1)}`, [places.patternsOf(p)])) });
+        }
+        placeRows.sort((a, b) => b.count - a.count || a.place.localeCompare(b.place));
+        const companyRows = await s.db.many(
+            `SELECT mode() WITHIN GROUP (ORDER BY company) AS company, count(*) AS n FROM work_listings
+              WHERE expired = false GROUP BY lower(company) ORDER BY n DESC, 1 ASC LIMIT $1`, [companies]);
+        const value = {
+            total: num(totals && totals.total), remote: num(totals && totals.remote), companies: num(totals && totals.companies),
+            day: num(totals && totals.day), week: num(totals && totals.week), salaried: num(totals && totals.salaried),
+            tags: tagRows.map((r) => ({ tag: r.t, count: num(r.n) })),
+            places: placeRows,
+            hiring: companyRows.map((r) => ({ company: r.company, count: num(r.n) })),
+        };
+        return value;
+    }, { ttlMs, now: clock });
 }
 
 /** The newest live listings that state a salary (the board's own words). */
