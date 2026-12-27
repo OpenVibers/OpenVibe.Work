@@ -11,7 +11,7 @@
  * no source rows, no saved searches or applications, no personal data.
  *
  * Withdrawals and restoration: a non-expired listing that drops out of the page limit is active history and stays in
- * the feed untouched; it is never withdrawn. Every item actually served is recorded in the internal
+ * the feed untouched; it is never withdrawn. Every existing listing (including legacy cards) is recorded in the internal
  * `work_feed_publications` table (listing id only, never content). A later response includes
  * `withdrawn: [{ type: 'job', id }]` for each previously-served listing that is no longer live (expired, removed or
  * past its deadline) and left within the last WITHDRAWN_DAYS (named on every read in that window, then dropped),
@@ -49,18 +49,25 @@ const SERVED_AGAIN_SQL = `UPDATE work_feed_publications
     WHERE source_id = ANY($1::text[]) AND withdrawn_at IS NOT NULL`;
 // One statement derives the dead set and persists its withdrawal receipt, so an expiry that lands during this
 // request cannot be announced without also recording withdrawn=true (and therefore remaining restorable later).
+// Candidates come from two index ranges (unannounced, still within window). A bounded per-id lookup and an array
+// of the new dead ids keep the planner from choosing a full-table hash join when historical receipts are numerous.
 // $1 is now (a listing leaving now starts its window), $2 the oldest withdrawal still announced.
-const WITHDRAWN_SQL = `WITH dead AS (
+const WITHDRAWN_SQL = `WITH candidates AS (
+    SELECT source_id, withdrawn_at FROM work_feed_publications WHERE live = false AND withdrawn_at IS NULL
+    UNION ALL
+    SELECT source_id, withdrawn_at FROM work_feed_publications WHERE live = false AND withdrawn_at >= $2
+), dead AS (
     SELECT p.source_id, p.withdrawn_at
-    FROM work_feed_publications p
-    LEFT JOIN work_listings l
-      ON l.id = p.source_id AND l.expired = false
+    FROM candidates p
+    LEFT JOIN LATERAL (
+        SELECT id FROM work_listings WHERE id = p.source_id AND expired = false LIMIT 1
+    ) l ON true
     WHERE l.id IS NULL
 ), marked AS (
     UPDATE work_feed_publications p
     SET withdrawn = true, withdrawn_at = $1
-    FROM dead d
-    WHERE p.source_id = d.source_id AND p.withdrawn_at IS NULL
+    WHERE p.source_id = ANY(ARRAY(SELECT source_id FROM dead WHERE withdrawn_at IS NULL))
+      AND p.withdrawn_at IS NULL
 )
 SELECT source_id FROM dead WHERE withdrawn_at IS NULL OR withdrawn_at >= $2 ORDER BY source_id ASC`;
 // A restoration receipt is never cleared by a GET: Network may fail its write/rollback after this response, and a
@@ -69,8 +76,8 @@ SELECT source_id FROM dead WHERE withdrawn_at IS NULL OR withdrawn_at >= $2 ORDE
 const RESTORED_SQL = `SELECT l.id, l.source, l.title, l.company, l.location, l.remote, l.job_type, l.salary, l.excerpt,
            l.posted_at, l.first_seen_at, p.occurred_at AS feed_occurred_at
     FROM work_feed_publications p
-    JOIN work_listings l ON l.id = p.source_id
-    WHERE p.withdrawn = true AND l.expired = false`;
+    JOIN LATERAL (SELECT * FROM work_listings WHERE id = p.source_id LIMIT 1) l ON true
+    WHERE p.live = true AND p.withdrawn = true AND l.expired = false`;
 
 const clean = (v, n) => clip(stripHtml(v == null ? '' : v), n);
 const isoOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
@@ -113,10 +120,10 @@ async function list(s, { limit = DEFAULT_LIMIT } = {}) {
 }
 
 /**
- * Read the current public items, record the ones actually served in work_feed_publications, and return enough for
+ * Read current public items with their durable listing receipts, and return enough for
  * dependants to stop showing dead rows and restore live rows that left the page.
- * The page read, tracking, withdrawal discipline and restoration query run in one transaction so a listing cannot be
- * recorded after expiring without appearing in `withdrawn`.
+ * The page read, withdrawal discipline and restoration query run in one transaction. The listing receipt is
+ * written atomically with its listing, so even an overlapping insert is tracked before it can be served.
  */
 async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
     if (!s || !s.db || typeof s.tx !== 'function' || typeof s.db.query !== 'function' || typeof s.db.many !== 'function') {
@@ -124,30 +131,9 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
     }
     const n = clampLimit(limit);
     return await s.tx(async () => {
-        // Track every existing listing, not only the rows this page serves: cards Network wrote from the retired
-        // /api/v1/jobs reader (or legacy history) are then explicitly withdrawn when the listing expires, while live
-        // rows outside the page stay active history and are tracked for a later withdrawal or restoration. Capture
-        // the original publication time once; re-ingestion must not move a job's feed position or overwrite it.
-        // Once set it is never rewritten by a steady GET/304.
-        await s.db.query(
-            `INSERT INTO work_feed_publications (source_id, occurred_at)
-             SELECT l.id, COALESCE(NULLIF(l.posted_at, ''), l.first_seen_at) FROM work_listings l
-             ON CONFLICT (source_id) DO UPDATE SET occurred_at = EXCLUDED.occurred_at
-             WHERE work_feed_publications.occurred_at IS NULL`,
-        );
+        // The migration backfills legacy history once; new listings get their receipt in the same transaction
+        // as their insert (including overlapping ingest). A GET never walks the catalogue to discover new ids.
         const page = await list(s, { limit: n });
-        // A listing inserted by an overlapping ingest after the bulk tracking above but before this page read has no
-        // receipt yet. Freeze the exact publication time shown on this first serve BEFORE the withdrawal pass, so the
-        // next ingest changing or omitting its date cannot move it, and an expiry racing this read still withdraws.
-        if (page.length) {
-            await s.db.query(
-                `INSERT INTO work_feed_publications (source_id, occurred_at)
-                 SELECT t.id, t.occurred_at FROM unnest($1::text[], $2::text[]) AS t(id, occurred_at)
-                 ON CONFLICT (source_id) DO UPDATE SET occurred_at = EXCLUDED.occurred_at
-                 WHERE work_feed_publications.occurred_at IS NULL`,
-                [page.map((it) => it.id), page.map((it) => it.at)],
-            );
-        }
         const nowMs = typeof s.now === 'function' ? s.now() : Date.now();
         const rows = await s.db.many(WITHDRAWN_SQL, [new Date(nowMs).toISOString(), new Date(nowMs - WITHDRAWN_DAYS * 86_400_000).toISOString()]);
         const withdrawn = (Array.isArray(rows) ? rows : [])

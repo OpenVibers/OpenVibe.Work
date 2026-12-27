@@ -164,7 +164,7 @@ ${cls === 'is-front' ? html`<span class="wk-scene-go">Read it, with the link to 
     }
 
     r.get('/', async (req, res) => {
-        const [latest, counts, sum, salaried, ix] = await Promise.all([store.listRecent(s, 6, { remote: true }), store.countsBySource(s), store.homeSummary(s), store.listSalaried(s, 4), landing.index(s)]);
+        const [latest, counts, sum, salaried, ix] = await Promise.all([store.listRecent(s, 6, { remote: true }), store.countsBySource(s, { kept: true }), store.homeSummary(s), store.listSalaried(s, 4), landing.index(s)]);
         // Fields and cities open their own page (/jobs/field/design, /jobs/in/berlin); a small board falls back to its tags and places.
         const fieldCards = landing.fieldsOf(ix).length >= 3 ? landing.fieldsOf(ix).slice(0, 12).map((f) => ({ label: f.label, count: f.count, href: `/jobs/field/${f.slug}` }))
             : sum.tags.map((t) => ({ label: sentence(t.tag), count: t.count, href: `/jobs?${new URLSearchParams({ q: t.tag })}` }));
