@@ -386,6 +386,9 @@ ${listing.listingList(near, { sourceOf })}</section>` : ''}
         }
         const tracked = signedIn(req) ? await applications.applicationByListing(s, subjectOf(req), row.id) : null;
         const groups = landing.ofListing(await landing.index(s), row);
+        // One JSON-LD script on a job's page (SEO-13): the posting is the first node of one @graph, and openvibe-shared
+        // (4.562.0) adds the site's WebSite and OpenVibe's Organization to that graph instead of two scripts of their own.
+        const { '@context': ldContext, ...posting } = listing.jobPosting(row, { siteUrl: config.baseUrl });
         page(req, res, {
             index: true, cache: PUBLIC_CACHE,
             title: listing.fullTitle(l),
@@ -394,7 +397,7 @@ ${listing.listingList(near, { sourceOf })}</section>` : ''}
             // The page is opened (openvibe-shared 4.532.0 counts it once, also after a Boost move, and stops on leaving).
             viewOpen: listing.viewRef(row),
             styles: [showcase.STYLESHEET, 'kit.css'], localStyles: ['css/home.css'],
-            jsonLd: [listing.jobPosting(row, { siteUrl: config.baseUrl })],
+            jsonLd: [{ '@context': ldContext, '@graph': [posting] }],
             body: html`<article class="job">
 <h1>${l.title}</h1>
 <p class="job-meta"><span class="job-company">${companies.slugOf(row.company) ? html`<a href="/companies/${companies.slugOf(row.company)}">${l.company}</a>` : l.company}</span> · <span class="job-location">${l.location || 'Location not given'}</span>${l.remote && !saysRemote(l.location) ? ' · Remote' : ''}${jobTypeText ? html` · <span class="job-type">${jobTypeText}</span>` : ''}${listing.viewRef(row) ? html` <span class="job-views" data-ov-view-count="${listing.viewRef(row)}"></span>` : ''}</p>

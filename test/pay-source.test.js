@@ -13,7 +13,9 @@ const { payOf, figures } = require('../server/jobs/pay');
 const { describe } = require('../server/search-index');
 
 const text = (h) => String(h).replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
-const ldBlocks = (h) => [...h.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+const ldBlocks = (h) => [...h.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]))
+    // A script's nodes, each with the @context it is read in: its own, or that of the @graph it sits in.
+    .flatMap((b) => (Array.isArray(b['@graph']) ? b['@graph'].map((n) => ({ '@context': b['@context'], ...n })) : [b]));
 const payLine = (h) => text((h.match(/<p class="job-pay[^"]*">[\s\S]*?<\/p>/) || [''])[0]);
 
 (async () => {
