@@ -9,7 +9,9 @@
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
 
-const ldBlocks = (html) => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+const ldBlocks = (html) => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]))
+    // A script's nodes, each with the @context it is read in: its own, or that of the @graph it sits in.
+    .flatMap((b) => (Array.isArray(b['@graph']) ? b['@graph'].map((n) => ({ '@context': b['@context'], ...n })) : [b]));
 const first = async (t, path) => (await t.get(path)).json();
 
 (async () => {
@@ -162,6 +164,10 @@ const first = async (t, path) => (await t.get(path)).json();
             assert.strictEqual(posting.identifier.name, 'remotive');
             assert.ok(posting.description.length <= 320);
             assert.ok(posting['@context'] === 'https://schema.org');
+            // That one script also says which site the page belongs to and that it is OpenVibe's, the posting first.
+            assert.strictEqual(blocks[0]['@type'], 'JobPosting', 'the posting is the first node');
+            assert.ok(blocks.some((b) => b['@type'] === 'WebSite' && b.url === 'https://openvibe.work/'), `no WebSite node: ${JSON.stringify(blocks.map((b) => b['@type']))}`);
+            assert.ok(blocks.some((b) => b['@type'] === 'Organization' && b['@id'] === 'https://openvibe.network/#org'), 'no OpenVibe Organization node');
             // The search page lists many listings but is not one job, so it carries no JobPosting.
             assert.ok(!ldBlocks((await t.get('/jobs')).text).some((b) => b['@type'] === 'JobPosting'), 'the listing page has no JobPosting');
             // Every JSON-LD block on the page parses (the escaping must survive a hostile title).
